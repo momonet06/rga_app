@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RGA NABEUL</title>
+<title>Suivi RGA</title>
 <link rel="icon" href="/static/assets/logo.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -146,7 +146,7 @@ async function chPw(){const m=$("#pfm"),c=$("#pf0").value,n=$("#pf1").value;m.st
  if(n!=$("#pf2").value){m.textContent="La confirmation ne correspond pas";return}
  try{await api("/api/profile/password",{method:"POST",body:JSON.stringify({current:c,new:n})});["pf0","pf1","pf2"].forEach(i=>$("#"+i).value="");m.style.color="var(--ac)";m.textContent="Mot de passe modifié ✔"}catch(e){m.textContent=e.message}}
 async function comptes(){const el=$("#v-comptes");try{const U=await api("/api/users");
- el.innerHTML=`<div class=card><h3>Gestion des Comptes</h3><p style="color:var(--mu)">Comptes Superviseurs</p><div class=tw><table><tr><th>Identifiant<th>Superviseur<th>Compte<th></tr>${U.map(u=>`<tr><td>${u.code}<td>${u.nom}<td>${u.actif?'<span class="tag t1">Actif</span>':'<span class=tag>Non créé</span>'}<td style="white-space:nowrap"><button class=btn onclick="setPw('${u.code}')">${u.actif?"Réinitialiser":"Créer"}</button> ${u.actif?`<button class="btn d" onclick="offPw('${u.code}')">Désactiver</button>`:""}`).join("")}</table></div></div>`}catch(e){el.textContent=e.message}}
+ el.innerHTML=`<div class=card><h3>Comptes superviseurs</h3><p style="color:var(--mu)">Identifiant = code du superviseur. Communiquez le mot de passe par un canal sûr.</p><div class=tw><table><tr><th>Identifiant<th>Superviseur<th>Compte<th></tr>${U.map(u=>`<tr><td>${u.code}<td>${u.nom}<td>${u.actif?'<span class="tag t1">Actif</span>':'<span class=tag>Non créé</span>'}<td style="white-space:nowrap"><button class=btn onclick="setPw('${u.code}')">${u.actif?"Réinitialiser":"Créer"}</button> ${u.actif?`<button class="btn d" onclick="offPw('${u.code}')">Désactiver</button>`:""}`).join("")}</table></div></div>`}catch(e){el.textContent=e.message}}
 async function setPw(c){const p=prompt("Mot de passe (8 caractères min.). Laisser vide pour en générer un :");if(p===null)return;try{const r=await api(`/api/users/${encodeURIComponent(c)}/password`,{method:"POST",body:JSON.stringify({password:p})});alert(`Identifiant : ${c}\nMot de passe : ${r.password}\n\nNotez-le : il ne sera plus affiché.`);comptes()}catch(e){alert(e.message)}}
 async function offPw(c){if(!confirm("Désactiver ce compte ?"))return;try{await api(`/api/users/${encodeURIComponent(c)}`,{method:"DELETE"});comptes()}catch(e){alert(e.message)}}
 async function del(n,id){if(!confirm("Supprimer cette ligne ?"))return;try{await api(`/api/${n}/${id}`,{method:"DELETE"});await load()}catch(e){alert(e.message)}}
