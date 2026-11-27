@@ -83,7 +83,7 @@ def admin(f):
     @wraps(f)
     def w(*a, **k):
         if session.get("role") != "admin":
-            return jsonify(error="Réservé à l’administrateur ‼️"), 403
+            return jsonify(error="Réservé à l’administrateur"), 403
         return f(*a, **k)
     return w
 
@@ -128,7 +128,7 @@ def login():
     n += 1
     FAILS[ip] = (n, time.time() + 300 if n >= 5 else 0)
     time.sleep(1)
-    return jsonify(error="Identifiant ou mot de passe incorrect‼️"), 401
+    return jsonify(error="Identifiant ou mot de passe incorrect"), 401
 
 @app.post("/api/logout")
 def logout():
@@ -153,7 +153,7 @@ def read_rows(name):
 
 def read_ref():
     wb = load_workbook(XLSX, read_only=True, data_only=True)
-    rows = list(wb["db"].iter_rows(min_row=2, max_row=600, values_only=True))
+    rows = list(wb["db"].iter_rows(min_row=2, max_row=400, values_only=True))
     wb.close()
     def pick(keys, idx):
         return [dict(zip(keys, [r[i] for i in idx])) for r in rows if r[idx[0]] is not None]
@@ -271,6 +271,35 @@ def delete(name, rid):
 @admin
 def export():
     return send_file(XLSX, as_attachment=True, download_name="suivi_rga.xlsx")
+
+@app.post("/api/profile/password")
+@auth
+def change_pwd():
+    if session.get("role") != "superviseur":
+        return jsonify(error="Le mot de passe administrateur se modifie dans le fichier .env"), 400
+    d = request.json or {}
+    cur, new = str(d.get("current", "")), str(d.get("new", ""))
+    code = session["sup"]; key = "pw:" + code
+    n, until = FAILS.get(key, (0, 0))
+    if until > time.time():
+        return jsonify(error="Trop de tentatives, réessayez dans quelques minutes."), 429
+    err = None
+    with LOCK:
+        u = load_users()
+        if not check_password_hash(u[code]["hash"], cur):
+            n += 1; FAILS[key] = (n, time.time() + 300 if n >= 5 else 0)
+            err = "Mot de passe actuel incorrect"
+        elif len(new) < 8:
+            err = "Le nouveau mot de passe doit contenir au moins 8 caractères"
+        elif new == cur or new.lower() == code.lower():
+            err = "Choisissez un mot de passe différent de l’actuel et de votre identifiant"
+        else:
+            u[code]["hash"] = generate_password_hash(new); save_users(u)
+    if err:
+        time.sleep(1)
+        return jsonify(error=err), 400
+    FAILS.pop(key, None)
+    return jsonify(ok=True)
 
 @app.get("/api/users")
 @admin
