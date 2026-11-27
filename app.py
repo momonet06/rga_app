@@ -156,7 +156,7 @@ def read_rows(name):
 
 def read_ref():
     wb = load_workbook(XLSX, read_only=True, data_only=True)
-    rows = list(wb["db"].iter_rows(min_row=2, max_row=400, values_only=True))
+    rows = list(wb["db"].iter_rows(min_row=2, max_row=600, values_only=True))
     wb.close()
     def pick(keys, idx):
         return [dict(zip(keys, [r[i] for i in idx])) for r in rows if r[idx[0]] is not None]
