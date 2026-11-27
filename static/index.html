@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Suivi RGA</title>
+<title>RGA NABEUL</title>
 <link rel="icon" href="favicon.ico">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -31,11 +31,11 @@ canvas{max-height:280px}
 @media(prefers-color-scheme:dark){.logo{background:#fff;border-radius:6px;padding:3px}}
 @media(max-width:640px){header{padding:10px 12px;gap:10px}.brand h1{font-size:16px}.logo{height:30px}nav{order:3;flex-basis:100%;overflow-x:auto}nav button{white-space:nowrap}main{padding:12px}}
 </style></head><body>
-<div id="login" class="card"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1 style="text-align:center">Suivi RGA</h1><p style="color:var(--mu)">Accès protégé par mot de passe</p>
+<div id="login" class="card"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1 style="text-align:center">CRDA NABEUL</h1><p style="color:var(--mu)">Accès protégé par mot de passe</p>
 <label>Identifiant<input id="lg" autocomplete="username" autofocus></label><label style="margin-top:8px">Mot de passe<input type="password" id="pw" autocomplete="current-password"></label><p id="lerr"></p><button class="btn p" id="lb" style="width:100%">Se connecter</button></div>
 
 <div id="app" class="hide">
-<header><div class="brand"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1>Suivi RGA</h1></div><nav><button data-v="dash" class="on">Tableau de bord</button><button data-v="suivi">Suivi journalier</button><button data-v="profil">Profil</button><button data-v="affectation" class="adm">Affectations</button><button data-v="comptes" class="adm">Comptes</button></nav>
+<header><div class="brand"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1>RGA-CRDA NABEUL</h1></div><nav><button data-v="dash" class="on">Tableau de bord</button><button data-v="suivi">Suivi journalier</button><button data-v="profil">Profil</button><button data-v="affectation" class="adm">Affectations</button><button data-v="comptes" class="adm">Comptes</button></nav>
 <span id="who" style="color:var(--mu);font-size:12px"></span><a class="btn adm" href="/api/export">⬇ Excel</a><button class="btn" id="out">Déconnexion</button></header>
 <main>
 <p id="err"></p>
