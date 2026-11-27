@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RGA NABEUL</title>
+<title>Suivi RGA</title>
 <link rel="icon" href="/static/assets/logo.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
@@ -28,15 +28,29 @@ canvas{max-height:280px}
 .brand{display:flex;align-items:center;gap:10px;flex-shrink:0}
 .logo{height:36px;width:auto;max-width:140px;object-fit:contain;flex-shrink:0;display:block}
 #login .logo{height:56px;margin:0 auto 12px}
+.um{position:relative;margin-left:auto}
+.ub{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:999px;cursor:pointer;font:inherit}
+.ub:hover,.ub[aria-expanded=true]{border-color:var(--ac)}
+.ub svg{width:14px;height:14px;transition:transform .15s}.ub[aria-expanded=true] svg{transform:rotate(180deg)}
+.av{width:30px;height:30px;border-radius:50%;background:var(--ac);color:#fff;display:grid;place-items:center;font-weight:700;font-size:12px}
+.un{display:flex;flex-direction:column;text-align:left;line-height:1.15}.un b{font-size:13px}.un small{color:var(--mu);font-size:11px}
+.umenu{display:none;position:absolute;right:0;top:calc(100% + 8px);min-width:230px;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:6px;z-index:50}
+.umenu.open{display:block}
+.umenu .uh{padding:8px 10px 10px;display:flex;flex-direction:column;border-bottom:1px solid var(--bd);margin-bottom:6px}.uh small{color:var(--mu)}
+.umenu button,.umenu a{display:block;width:100%;text-align:left;padding:8px 10px;border:0;background:none;color:var(--tx);border-radius:8px;cursor:pointer;font:inherit;text-decoration:none}
+.umenu button:hover,.umenu a:hover{background:var(--bg)}.umenu .dg{color:var(--rd)}
+.umenu hr{border:0;border-top:1px solid var(--bd);margin:6px 0}
 @media(prefers-color-scheme:dark){.logo{background:#fff;border-radius:6px;padding:3px}}
-@media(max-width:640px){header{padding:10px 12px;gap:10px}.brand h1{font-size:16px}.logo{height:30px}nav{order:3;flex-basis:100%;overflow-x:auto}nav button{white-space:nowrap}main{padding:12px}}
+@media(max-width:640px){header{padding:10px 12px;gap:10px}.brand h1{font-size:16px}.logo{height:30px}nav{order:3;flex-basis:100%;overflow-x:auto}nav button{white-space:nowrap}main{padding:12px}.un{display:none}.ub{padding:3px}}
 </style></head><body>
-<div id="login" class="card"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1 style="text-align:center">CRDA NABEUL</h1><p style="color:var(--mu)">Accès protégé par mot de passe</p>
+<div id="login" class="card"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1 style="text-align:center">Suivi RGA</h1><p style="color:var(--mu)">Accès protégé par mot de passe</p>
 <label>Identifiant<input id="lg" autocomplete="username" autofocus></label><label style="margin-top:8px">Mot de passe<input type="password" id="pw" autocomplete="current-password"></label><p id="lerr"></p><button class="btn p" id="lb" style="width:100%">Se connecter</button></div>
 
 <div id="app" class="hide">
-<header><div class="brand"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1>Suivi RGA</h1></div><nav><button data-v="dash" class="on">Tableau de bord</button><button data-v="suivi">Suivi journalier</button><button data-v="profil">Profil</button><button data-v="affectation" class="adm">Affectations</button><button data-v="comptes" class="adm">Comptes</button></nav>
-<span id="who" style="color:var(--mu);font-size:12px"></span><a class="btn adm" href="/api/export" style="text-decoration:none;" aria-label="Télécharger le fichier Excel">⬇ Excel</a><button class="btn" id="out">Déconnexion</button></header>
+<header><div class="brand"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1>Suivi RGA</h1></div><nav><button data-v="dash" class="on">Tableau de bord</button><button data-v="suivi">Suivi journalier</button><button data-v="affectation" class="adm">Affectations</button><button data-v="comptes" class="adm">Comptes</button></nav>
+<div class="um" id="um"><button class="ub" id="ub" aria-haspopup="true" aria-expanded="false"><span class="av" id="av"></span><span class="un"><b id="uname"></b><small id="urole"></small></span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8l5 5 5-5"/></svg></button>
+<div class="umenu" id="umenu" role="menu"><div class="uh"><b id="uname2"></b><small id="urole2"></small></div><button data-go="profil" role="menuitem">👤 Mon profil</button><a class="adm" href="/api/export" role="menuitem">⬇ Télécharger Excel</a><hr><button class="dg" id="out" role="menuitem">⏻ Déconnexion</button></div></div>
+</header>
 <main>
 <p id="err"></p>
 <section id="v-dash">
@@ -66,8 +80,9 @@ async function api(u,o={}){const r=await fetch(u,{headers:{"Content-Type":"appli
 function show(ok){$("#login").classList.toggle("hide",ok);$("#app").classList.toggle("hide",!ok)}
 async function login(){try{const s=await api("/api/login",{method:"POST",body:JSON.stringify({login:$("#lg").value,password:$("#pw").value})});$("#pw").value="";$("#lerr").textContent="";enter(s)}catch(e){$("#lerr").textContent=e.message}}
 let ROLE;
-function enter(s){show(s.ok);if(!s.ok)return;ROLE=s.role;$("#who").textContent=s.name+(ROLE=="admin"?" · Admin":" · Superviseur");
- document.querySelectorAll(".adm").forEach(e=>e.classList.toggle("hide",ROLE!="admin"));document.querySelector("nav button[data-v=dash]").click();load()}
+function enter(s){show(s.ok);if(!s.ok)return;ROLE=s.role;const rl=ROLE=="admin"?"Accès complet":"Superviseur";$("#uname").textContent=$("#uname2").textContent=s.name;$("#urole").textContent=$("#urole2").textContent=rl;
+ $("#av").textContent=s.name.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join("");
+ document.querySelectorAll(".adm").forEach(e=>e.classList.toggle("hide",ROLE!="admin"));go("dash");load()}
 $("#lb").onclick=login;$("#pw").onkeydown=$("#lg").onkeydown=e=>{if(e.key=="Enter")login()};
 $("#out").onclick=async()=>{await api("/api/logout",{method:"POST"});D=null;show(false)};
 async function load(){try{D=await api("/api/data");maps();render();$("#err").textContent=""}catch(e){$("#err").textContent=e.message}}
@@ -75,8 +90,14 @@ function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.d
  r.sectors.forEach(s=>M.sc[s.code]={...s,dnom:M.dn[s.deleg]});
  r.zda.forEach(z=>{const s=M.sc[z.sect]||{};M.zd[z.code]={...z,snom:s.nom,dnom:s.dnom}});
  $("#fd").innerHTML="<option value=''>Toutes</option>"+r.delegations.map(d=>`<option>${d.nom}</option>`).join("")}
-document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{V=b.dataset.v;document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x==b));
- ["dash","suivi","affectation","comptes","profil"].forEach(v=>$("#v-"+v).classList.toggle("hide",v!=V));render()});
+function go(v){V=v;document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.v==v));
+ ["dash","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));render()}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.v));
+const um=$("#um"),mn=$("#umenu"),setM=o=>{mn.classList.toggle("open",o);$("#ub").setAttribute("aria-expanded",o)};
+$("#ub").onclick=e=>{e.stopPropagation();setM(!mn.classList.contains("open"))};
+document.addEventListener("click",e=>{if(!um.contains(e.target)||e.target.closest("#umenu a,#umenu button"))setM(false)});
+document.addEventListener("keydown",e=>{if(e.key=="Escape")setM(false)});
+mn.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
 ["f1","f2","fd","zq","zs"].forEach(i=>$("#"+i).oninput=render);
 $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
 
@@ -146,7 +167,7 @@ async function chPw(){const m=$("#pfm"),c=$("#pf0").value,n=$("#pf1").value;m.st
  if(n!=$("#pf2").value){m.textContent="La confirmation ne correspond pas";return}
  try{await api("/api/profile/password",{method:"POST",body:JSON.stringify({current:c,new:n})});["pf0","pf1","pf2"].forEach(i=>$("#"+i).value="");m.style.color="var(--ac)";m.textContent="Mot de passe modifié ✔"}catch(e){m.textContent=e.message}}
 async function comptes(){const el=$("#v-comptes");try{const U=await api("/api/users");
- el.innerHTML=`<div class=card><h3>Gestion des Comptes</h3><p style="color:var(--mu)">Comptes Superviseurs</p><div class=tw><table><tr><th>Identifiant<th>Superviseur<th>Compte<th></tr>${U.map(u=>`<tr><td>${u.code}<td>${u.nom}<td>${u.actif?'<span class="tag t1">Actif</span>':'<span class=tag>Non créé</span>'}<td style="white-space:nowrap"><button class=btn onclick="setPw('${u.code}')">${u.actif?"Réinitialiser":"Créer"}</button> ${u.actif?`<button class="btn d" onclick="offPw('${u.code}')">Désactiver</button>`:""}`).join("")}</table></div></div>`}catch(e){el.textContent=e.message}}
+ el.innerHTML=`<div class=card><h3>Comptes superviseurs</h3><p style="color:var(--mu)">Identifiant = code du superviseur. Communiquez le mot de passe par un canal sûr.</p><div class=tw><table><tr><th>Identifiant<th>Superviseur<th>Compte<th></tr>${U.map(u=>`<tr><td>${u.code}<td>${u.nom}<td>${u.actif?'<span class="tag t1">Actif</span>':'<span class=tag>Non créé</span>'}<td style="white-space:nowrap"><button class=btn onclick="setPw('${u.code}')">${u.actif?"Réinitialiser":"Créer"}</button> ${u.actif?`<button class="btn d" onclick="offPw('${u.code}')">Désactiver</button>`:""}`).join("")}</table></div></div>`}catch(e){el.textContent=e.message}}
 async function setPw(c){const p=prompt("Mot de passe (8 caractères min.). Laisser vide pour en générer un :");if(p===null)return;try{const r=await api(`/api/users/${encodeURIComponent(c)}/password`,{method:"POST",body:JSON.stringify({password:p})});alert(`Identifiant : ${c}\nMot de passe : ${r.password}\n\nNotez-le : il ne sera plus affiché.`);comptes()}catch(e){alert(e.message)}}
 async function offPw(c){if(!confirm("Désactiver ce compte ?"))return;try{await api(`/api/users/${encodeURIComponent(c)}`,{method:"DELETE"});comptes()}catch(e){alert(e.message)}}
 async function del(n,id){if(!confirm("Supprimer cette ligne ?"))return;try{await api(`/api/${n}/${id}`,{method:"DELETE"});await load()}catch(e){alert(e.message)}}
