@@ -145,7 +145,7 @@ function openForm(n,id){const r=id?D[n].find(x=>x.id==id):{},d=D.ref,dl=n=="suiv
  const sects=()=>d.sectors.filter(s=>s.deleg==dcode);
  $("#frm").innerHTML=`<h3>${id?"Modifier":"Ajouter"}</h3><label>Date<input type=date name=d required value="${r.date_jour||r.Jour||new Date().toISOString().slice(0,10)}"></label>
  <label>Délégation<select name=g>${opt(dl,dn)}</select></label>
- ${n=="suivi"?`<label>ZDA<select name=z></select></label><label>Enquêteur<select name=i></select><small id=sup style="color:var(--mu)"></small></label><label>Entretiens Approuvés<input type=number min=0 name=n required value="${r.nbre_Entretien??""}"></label>`
+ ${n=="suivi"?`<label>ZDA<select name=z></select></label><label>Enquêteur<select name=i></select><small id=sup style="color:var(--mu)"></small></label><label><span>Entretiens <i style="color:blue;">Approuvés</i></span><input type=number min=0 name=n required value="${r.nbre_Entretien??""}"></label>`
  :`<label>Secteur<select name=s></select></label><label>ZDA<select name=z></select></label><label>Superviseur<select name=p>${opt(d.supervisors.map(x=>x.nom),r.Supervisor)}</select></label>`}
  <p id=fe style="color:var(--rd);margin:0"></p><div style="display:flex;gap:8px;justify-content:flex-end"><button type=button class=btn onclick="dlg.close()">Annuler</button><button class="btn p">Enregistrer</button></div>`;
  const f=$("#frm"),fill=()=>{const code=Object.keys(M.dn).find(k=>M.dn[k]==f.g.value);
