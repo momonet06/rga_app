@@ -356,4 +356,4 @@ def index(): return send_from_directory("static", "index.html")
 if __name__ == "__main__":
     if os.environ.get("APP_PASSWORD", "changeme") == "changeme":
         print("ATTENTION: mot de passe par defaut (changeme). Definissez APP_PASSWORD.")
-    app.run(host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 5000)))
+    app.run(host=os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"), port=int(os.environ.get("PORT", 5000)))
