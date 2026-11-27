@@ -1,7 +1,11 @@
-import os, json, secrets, shutil, threading, time, datetime as dt
+import os, io, secrets, time, datetime as dt
 from functools import wraps
 from flask import Flask, request, jsonify, session, send_file, send_from_directory, abort
-from openpyxl import load_workbook
+from pymongo import MongoClient, ASCENDING
+from pymongo.collation import Collation
+from pymongo.errors import PyMongoError
+from bson import ObjectId
+from bson.errors import InvalidId
 from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -16,11 +20,6 @@ def load_env(path):
             os.environ.setdefault(k.strip(), v.strip().strip("\"'"))
 
 load_env(os.path.join(BASE, ".env"))
-SEED = os.path.join(BASE, "suivi_rga.xlsx")
-S3_BUCKET = os.environ.get("S3_BUCKET")          # defini sur Heroku : le fichier vit dans S3
-S3_KEY = os.environ.get("S3_KEY", "suivi_rga.xlsx")
-XLSX = "/tmp/suivi_rga.xlsx" if S3_BUCKET else os.environ.get("XLSX_PATH", SEED)
-USERS_PATH = "/tmp/users.json" if S3_BUCKET else os.environ.get("USERS_PATH", os.path.join(BASE, "users.json"))
 PWD_HASH = generate_password_hash(os.environ.get("APP_PASSWORD", "changeme"))
 app = Flask(__name__, static_folder="static")
 ON_HEROKU = bool(os.environ.get("DYNO") or os.environ.get("BEHIND_PROXY"))  # Heroku, Back4app, etc.
@@ -28,54 +27,41 @@ if ON_HEROKU:
     from werkzeug.middleware.proxy_fix import ProxyFix
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
 
-if S3_BUCKET:
-    import boto3
-    from botocore.exceptions import ClientError
-    _s3 = boto3.client("s3")
-    try:
-        _s3.download_file(S3_BUCKET, S3_KEY, XLSX)
-    except ClientError:                              # premier demarrage : on envoie le fichier fourni
-        shutil.copy(SEED, XLSX)
-        _s3.upload_file(XLSX, S3_BUCKET, S3_KEY)
-    try:
-        _s3.download_file(S3_BUCKET, "users.json", USERS_PATH)
-    except ClientError:
-        pass
-if not S3_BUCKET and not os.path.exists(XLSX):       # disque persistant vide (Render, etc.) : on y copie le fichier fourni
-    os.makedirs(os.path.dirname(XLSX), exist_ok=True)
-    shutil.copy(SEED, XLSX)
+# ---------- MongoDB ----------
+client = MongoClient(os.environ.get("MONGO_URI", "mongodb://localhost:27017"), serverSelectionTimeoutMS=5000)
+db = client[os.environ.get("MONGO_DB", "rga")]
+CI = Collation(locale="en", strength=2)  # comparaison insensible a la casse
+
+def ensure_indexes():
+    db.users.create_index("code", unique=True)
+    db.supervisors.create_index("code", unique=True)
+    db.suivi.create_index("ZDA")
+    db.affectation.create_index("ZDA")
+    db.affectation.create_index("Supervisor")
+    db.interviewers.create_index("code_s")
+
 app.secret_key = os.environ.get("SECRET_KEY") or os.urandom(32)
 app.config.update(SESSION_COOKIE_SECURE=ON_HEROKU, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=8))
-LOCK = threading.Lock()
 FAILS = {}  # ip -> (nb échecs, verrouillé jusqu’à)
-SHEETS = {
-    "suivi": dict(cols=["date_jour", "Delegation", "ZDA", "Interviewer", "nbre_Entretien"], table="Tableau7", min_ref=2),
-    "affectation": dict(cols=["Jour", "Delegation", "Secteur", "ZDA", "Supervisor"], table="Affectation", min_ref=1363),
+SHEETS = {   # nom de collection -> colonnes (meme ordre que l'ancien Excel)
+    "suivi": dict(cols=["date_jour", "Delegation", "ZDA", "Interviewer", "nbre_Entretien"]),
+    "affectation": dict(cols=["Jour", "Delegation", "Secteur", "ZDA", "Supervisor"]),
 }
 
 ADMIN_LOGIN = os.environ.get("ADMIN_LOGIN", "admin").strip().lower()
 DUMMY = generate_password_hash("x")
 
-def load_users():
-    try:
-        with open(USERS_PATH, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return {}
+def get_user(code):
+    return db.users.find_one({"code": code})
 
-def save_users(u):
-    tmp = USERS_PATH + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(u, f)
-    os.replace(tmp, USERS_PATH)
-    if S3_BUCKET:
-        _s3.upload_file(USERS_PATH, S3_BUCKET, "users.json")
+def set_user_hash(code, h):
+    db.users.update_one({"code": code}, {"$set": {"hash": h}}, upsert=True)
 
 def auth(f):
     @wraps(f)
     def w(*a, **k):
-        if not session.get("ok") or (session.get("role") == "superviseur" and session.get("sup") not in load_users()):
+        if not session.get("ok") or (session.get("role") == "superviseur" and not get_user(session.get("sup"))):
             session.clear()
             return jsonify(error="Non authentifié"), 401
         return f(*a, **k)
@@ -94,15 +80,20 @@ def mine():
     """Nom du superviseur connecté (None pour l'administrateur)."""
     return session["name"] if session.get("role") == "superviseur" else None
 
+def to_oid(rid):
+    try:
+        return ObjectId(rid)
+    except (InvalidId, TypeError):
+        abort(404)
+
 def guard(name, rid=None):
     if session.get("role") == "admin":
         return
     if name != "suivi":
         abort(403)
     if rid is not None:
-        zs = {r["ZDA"] for r in read_rows("affectation") if r["Supervisor"] == session["name"]}
-        row = next((r for r in read_rows("suivi") if r["id"] == rid), None)
-        if not row or row["ZDA"] not in zs:
+        row = db.suivi.find_one({"_id": rid}, {"ZDA": 1})
+        if not row or not db.affectation.count_documents({"Supervisor": session["name"], "ZDA": row["ZDA"]}, limit=1):
             abort(403)
 
 @app.post("/api/login")
@@ -118,8 +109,8 @@ def login():
         ok = check_password_hash(PWD_HASH, pw)
         role, name = "admin", "Administrateur"
     else:
-        s = {x["code"].lower(): x for x in read_ref()["supervisors"]}.get(ident.lower())
-        u = load_users().get(s["code"]) if s else None
+        s = db.supervisors.find_one({"code": ident}, collation=CI) if ident else None
+        u = get_user(s["code"]) if s else None
         ok = check_password_hash(u["hash"] if u else DUMMY, pw) and bool(u)
         if ok:
             role, name, sup = "superviseur", s["nom"], s["code"]
@@ -144,28 +135,21 @@ def sess():
 def iso(v):
     return v.date().isoformat() if isinstance(v, dt.datetime) else v.isoformat() if isinstance(v, dt.date) else v
 
-def read_rows(name):
+def read_rows(name, query=None):
     cols = SHEETS[name]["cols"]
-    wb = load_workbook(XLSX, read_only=True, data_only=True)
-    out = []
-    for i, r in enumerate(wb[name].iter_rows(min_row=2, max_col=5, values_only=True), start=2):
-        if any(v not in (None, "") for v in r):
-            out.append({"id": i, **{c: iso(v) for c, v in zip(cols, r)}})
-    wb.close()
-    return out
+    return [{"id": str(d["_id"]), **{c: iso(d.get(c)) for c in cols}}
+            for d in db[name].find(query or {}).sort("_id", ASCENDING)]
+
+def coll(name, keys, query=None):
+    return [{k: d.get(k) for k in keys} for d in db[name].find(query or {}).sort("_id", ASCENDING)]
 
 def read_ref():
-    wb = load_workbook(XLSX, read_only=True, data_only=True)
-    rows = list(wb["db"].iter_rows(min_row=2, max_row=600, values_only=True))
-    wb.close()
-    def pick(keys, idx):
-        return [dict(zip(keys, [r[i] for i in idx])) for r in rows if r[idx[0]] is not None]
     return dict(
-        supervisors=pick(["code", "nom", "email", "gsm"], [0, 1, 2, 3]),
-        interviewers=pick(["code_s", "code", "nom"], [5, 6, 7]),
-        sectors=pick(["deleg", "code", "nom"], [9, 10, 11]),
-        delegations=pick(["code", "nom"], [13, 14]),
-        zda=pick(["sect", "code", "expl"], [16, 17, 18]))
+        supervisors=coll("supervisors", ["code", "nom", "email", "gsm"]),
+        interviewers=coll("interviewers", ["code_s", "code", "nom"]),
+        sectors=coll("sectors", ["deleg", "code", "nom"]),
+        delegations=coll("delegations", ["code", "nom"]),
+        zda=coll("zda", ["sect", "code", "expl"]))
 
 @app.get("/api/data")
 @auth
@@ -202,42 +186,20 @@ def clean(name, d):
     return vals
 
 def check_suivi(v, only=None):
-    sups = {r["Supervisor"] for r in read_rows("affectation") if r["ZDA"] == v[2]}
+    sups = set(db.affectation.distinct("Supervisor", {"ZDA": v[2]}))
     if only:
         sups &= {only}
     if not sups:
         raise ValueError("Cette ZDA ne figure pas dans la liste de vos affectations" if only else "Cette ZDA ne figure pas dans la liste des affectations")
-    ref = read_ref()
-    codes = {s["code"] for s in ref["supervisors"] if s["nom"] in sups}
-    if v[3] not in {i["nom"] for i in ref["interviewers"] if i["code_s"] in codes}:
+    codes = [x["code"] for x in db.supervisors.find({"nom": {"$in": list(sups)}}, {"code": 1})]
+    if not db.interviewers.count_documents({"code_s": {"$in": codes}, "nom": v[3]}, limit=1):
         raise ValueError("Cet enquêteur n’appartient pas au superviseur affecté à cette ZDA")
 
-def write(ws, row, vals):
-    for j, v in enumerate(vals, start=1):
-        c = ws.cell(row, j); c.value = v
-        if j == 1: c.number_format = "dd/mm/yyyy"
-
-def mutate(name, fn):
-    cfg = SHEETS[name]
-    with LOCK:
-        wb = load_workbook(XLSX)
-        ws = wb[name]
-        res = fn(ws)
-        used = [r for r in range(2, ws.max_row + 1) if any(ws.cell(r, c).value not in (None, "") for c in range(1, 6))]
-        ref = f"A1:E{max(max(used or [1]), cfg['min_ref'])}"
-        t = ws.tables[cfg["table"]]; t.ref = ref
-        if t.autoFilter is not None: t.autoFilter.ref = ref
-        shutil.copy2(XLSX, XLSX + ".bak")
-        tmp = XLSX + ".tmp"; wb.save(tmp); os.replace(tmp, XLSX)
-        if S3_BUCKET:
-            _s3.upload_file(XLSX, S3_BUCKET, S3_KEY)
-        return res
-
-def empty_row(ws):
-    r = 2
-    while any(ws.cell(r, c).value not in (None, "") for c in range(1, 6)):
-        r += 1
-    return r
+def to_doc(name, vals):
+    doc = dict(zip(SHEETS[name]["cols"], vals))
+    d = doc[SHEETS[name]["cols"][0]]
+    doc[SHEETS[name]["cols"][0]] = dt.datetime(d.year, d.month, d.day)   # date BSON (minuit UTC)
+    return doc
 
 @app.post("/api/<name>")
 @auth
@@ -246,34 +208,50 @@ def add(name):
     guard(name)
     vals = clean(name, request.json or {})
     if name == "suivi": check_suivi(vals, mine())
-    def f(ws):
-        r = empty_row(ws); write(ws, r, vals); return r
-    return jsonify(ok=True, id=mutate(name, f))
+    res = db[name].insert_one(to_doc(name, vals))
+    return jsonify(ok=True, id=str(res.inserted_id))
 
-@app.put("/api/<name>/<int:rid>")
+@app.put("/api/<name>/<rid>")
 @auth
 def edit(name, rid):
-    if name not in SHEETS or rid < 2: return jsonify(error="Inconnu"), 404
-    guard(name, rid)
+    if name not in SHEETS: return jsonify(error="Inconnu"), 404
+    oid = to_oid(rid)
+    guard(name, oid)
     vals = clean(name, request.json or {})
     if name == "suivi": check_suivi(vals, mine())
-    mutate(name, lambda ws: write(ws, rid, vals))
+    if not db[name].update_one({"_id": oid}, {"$set": to_doc(name, vals)}).matched_count:
+        return jsonify(error="Inconnu"), 404
     return jsonify(ok=True)
 
-@app.delete("/api/<name>/<int:rid>")
+@app.delete("/api/<name>/<rid>")
 @auth
 def delete(name, rid):
-    if name not in SHEETS or rid < 2: return jsonify(error="Inconnu"), 404
-    guard(name, rid)
-    def f(ws):
-        for c in range(1, 6): ws.cell(rid, c).value = None
-    mutate(name, f)
+    if name not in SHEETS: return jsonify(error="Inconnu"), 404
+    oid = to_oid(rid)
+    guard(name, oid)
+    db[name].delete_one({"_id": oid})
     return jsonify(ok=True)
 
 @app.get("/api/export")
 @admin
 def export():
-    return send_file(XLSX, as_attachment=True, download_name="suivi_rga.xlsx")
+    """Genere un classeur Excel a la volee a partir de MongoDB (sauvegarde lisible)."""
+    from openpyxl import Workbook
+    wb = Workbook(); wb.remove(wb.active)
+    for name, cfg in SHEETS.items():
+        ws = wb.create_sheet(name); ws.append(cfg["cols"])
+        for r in db[name].find().sort("_id", ASCENDING):
+            row = [r.get(c) for c in cfg["cols"]]
+            ws.append(row); ws.cell(ws.max_row, 1).number_format = "dd/mm/yyyy"
+    ref = read_ref()
+    for name, rows in ref.items():
+        ws = wb.create_sheet("ref_" + name)
+        if rows:
+            ws.append(list(rows[0].keys()))
+            for r in rows: ws.append(list(r.values()))
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return send_file(buf, as_attachment=True, download_name="suivi_rga.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 @app.post("/api/profile/password")
 @auth
@@ -287,17 +265,16 @@ def change_pwd():
     if until > time.time():
         return jsonify(error="Trop de tentatives, réessayez dans quelques minutes."), 429
     err = None
-    with LOCK:
-        u = load_users()
-        if not check_password_hash(u[code]["hash"], cur):
-            n += 1; FAILS[key] = (n, time.time() + 300 if n >= 5 else 0)
-            err = "Mot de passe actuel incorrect"
-        elif len(new) < 8:
-            err = "Le nouveau mot de passe doit contenir au moins 8 caractères"
-        elif new == cur or new.lower() == code.lower():
-            err = "Choisissez un mot de passe différent de l’actuel et de votre identifiant"
-        else:
-            u[code]["hash"] = generate_password_hash(new); save_users(u)
+    u = get_user(code)
+    if not u or not check_password_hash(u["hash"], cur):
+        n += 1; FAILS[key] = (n, time.time() + 300 if n >= 5 else 0)
+        err = "Mot de passe actuel incorrect"
+    elif len(new) < 8:
+        err = "Le nouveau mot de passe doit contenir au moins 8 caractères"
+    elif new == cur or new.lower() == code.lower():
+        err = "Choisissez un mot de passe différent de l’actuel et de votre identifiant"
+    else:
+        set_user_hash(code, generate_password_hash(new))
     if err:
         time.sleep(1)
         return jsonify(error=err), 400
@@ -307,27 +284,26 @@ def change_pwd():
 @app.get("/api/users")
 @admin
 def users_list():
-    u = load_users()
-    return jsonify([{"code": s["code"], "nom": s["nom"], "actif": s["code"] in u} for s in read_ref()["supervisors"]])
+    actifs = {u["code"] for u in db.users.find({}, {"code": 1})}
+    return jsonify([{"code": s["code"], "nom": s["nom"], "actif": s["code"] in actifs}
+                    for s in db.supervisors.find().sort("_id", ASCENDING)])
 
 @app.post("/api/users/<code>/password")
 @admin
 def users_pwd(code):
-    if code not in {s["code"] for s in read_ref()["supervisors"]}:
+    if not db.supervisors.count_documents({"code": code}, limit=1):
         return jsonify(error="Superviseur inconnu"), 404
     pw = str((request.json or {}).get("password") or "").strip()
     if pw and len(pw) < 8:
         raise ValueError("8 caractères minimum")
     pw = pw or secrets.token_urlsafe(8)
-    with LOCK:
-        u = load_users(); u[code] = {"hash": generate_password_hash(pw)}; save_users(u)
+    set_user_hash(code, generate_password_hash(pw))
     return jsonify(ok=True, password=pw)
 
 @app.delete("/api/users/<code>")
 @admin
 def users_del(code):
-    with LOCK:
-        u = load_users(); u.pop(code, None); save_users(u)
+    db.users.delete_one({"code": code})
     return jsonify(ok=True)
 
 @app.errorhandler(403)
@@ -336,8 +312,10 @@ def forbid(e): return jsonify(error="Accès refusé"), 403
 @app.errorhandler(ValueError)
 def bad(e): return jsonify(error=str(e)), 400
 
-@app.errorhandler(PermissionError)
-def locked(e): return jsonify(error="Fichier verrouillé : fermez-le dans Excel puis réessayez."), 423
+@app.errorhandler(PyMongoError)
+def dberr(e):
+    app.logger.exception("Erreur MongoDB")
+    return jsonify(error="Base de données indisponible, réessayez dans un instant."), 503
 
 @app.before_request
 def force_https():
@@ -352,6 +330,11 @@ def nocache(r):
 
 @app.get("/")
 def index(): return send_from_directory("static", "index.html")
+
+try:
+    ensure_indexes()
+except PyMongoError as e:
+    print("ATTENTION: MongoDB injoignable :", e)
 
 if __name__ == "__main__":
     if os.environ.get("APP_PASSWORD", "changeme") == "changeme":
