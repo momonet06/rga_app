@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: suivi-rga
+    runtime: python
+    plan: starter            # instance payante : necessaire pour le disque persistant
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 120
+    healthCheckPath: /api/session
+    envVars:
+      - key: BEHIND_PROXY
+        value: "1"
+      - key: APP_PASSWORD
+        sync: false          # a saisir dans le tableau de bord Render
+      - key: SECRET_KEY
+        generateValue: true
+      - key: XLSX_PATH
+        value: /var/data/suivi_rga.xlsx
+      - key: USERS_PATH
+        value: /var/data/users.json
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1

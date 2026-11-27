@@ -41,6 +41,9 @@ if S3_BUCKET:
         _s3.download_file(S3_BUCKET, "users.json", USERS_PATH)
     except ClientError:
         pass
+if not S3_BUCKET and not os.path.exists(XLSX):       # disque persistant vide (Render, etc.) : on y copie le fichier fourni
+    os.makedirs(os.path.dirname(XLSX), exist_ok=True)
+    shutil.copy(SEED, XLSX)
 app.secret_key = os.environ.get("SECRET_KEY") or os.urandom(32)
 app.config.update(SESSION_COOKIE_SECURE=ON_HEROKU, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=dt.timedelta(hours=8))
