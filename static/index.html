@@ -4,8 +4,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Suivi RGA</title>
-  <link rel="icon" href="static/favicon.ico" type="image/x-icon">
+  <title>CRDA NABEUL</title>
+  <link href="https://fonts.googleapis.com/css?family=Roboto" rel="stylesheet">
+  <link rel="icon" href="/static/favicon.ico">
   <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
   <style>
     :root {
@@ -38,7 +39,7 @@
 
     body {
       margin: 0;
-      font: 14px/1.45 Arial, sans-serif;
+      font: 14px/1.45 'Roboto',sans-serif;
       background: var(--bg);
       color: var(--tx)
     }
@@ -243,24 +244,88 @@
     canvas {
       max-height: 280px
     }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0
+    }
+
+    .logo {
+      height: 36px;
+      width: auto;
+      max-width: 140px;
+      object-fit: contain;
+      flex-shrink: 0;
+      display: block
+    }
+
+    #login .logo {
+      height: 56px;
+      margin: 0 auto 12px
+    }
+
+    @media(prefers-color-scheme:dark) {
+      .logo {
+        background: #fff;
+        border-radius: 6px;
+        padding: 3px
+      }
+    }
+
+    @media(max-width:640px) {
+      header {
+        padding: 10px 12px;
+        gap: 10px
+      }
+
+      .brand h1 {
+        font-size: 16px
+      }
+
+      .logo {
+        height: 30px
+      }
+
+      nav {
+        order: 3;
+        flex-basis: 100%;
+        overflow-x: auto
+      }
+
+      nav button {
+        white-space: nowrap
+      }
+
+      main {
+        padding: 12px
+      }
+    }
   </style>
 </head>
 
 <body>
-  <div id="login" class="card">
-    <h1>Suivi RGA</h1>
+  <div id="login" class="card"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async"
+      onerror="this.remove()">
+    <h1 style="text-align:center">Suivi RGA</h1>
     <p style="color:var(--mu)">Accès protégé par mot de passe</p>
-    <label>Mot de passe<input type="password" id="pw" autofocus></label>
+    <label>Identifiant<input id="lg" autocomplete="username" autofocus></label><label style="margin-top:8px">Mot de
+      passe<input type="password" id="pw" autocomplete="current-password"></label>
     <p id="lerr"></p><button class="btn p" id="lb" style="width:100%">Se connecter</button>
   </div>
 
   <div id="app" class="hide">
     <header>
-      <img src="static/assets/logo.png" alt="RGA" style="height:32px">
-      <h1>Suivi RGA</h1>
+      <div class="brand"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async"
+          onerror="this.remove()">
+        <h1>CRDA NABEUL:RGA</h1>
+      </div>
       <nav><button data-v="dash" class="on">Tableau de bord</button><button data-v="suivi">Suivi
-          journalier</button><button data-v="affectation">Affectations</button></nav>
-      <a class="btn" href="/api/export">⬇ Excel</a><button class="btn" id="out">Déconnexion</button>
+          journalier</button><button data-v="affectation" class="adm">Affectations</button><button data-v="comptes"
+          class="adm">Comptes</button></nav>
+      <span id="who" style="color:var(--mu);font-size:12px"></span><a class="btn adm" style='text-decoration:none;' href="/api/export">⬇
+        Excel</a><button class="btn" id="out">Déconnexion</button>
     </header>
     <main>
       <p id="err"></p>
@@ -305,6 +370,7 @@
       </section>
       <section id="v-suivi" class="hide"></section>
       <section id="v-affectation" class="hide"></section>
+      <section id="v-comptes" class="hide"></section>
     </main>
   </div>
   <dialog id="dlg">
@@ -320,9 +386,14 @@
       const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || "Erreur"); return j
     }
     function show(ok) { $("#login").classList.toggle("hide", ok); $("#app").classList.toggle("hide", !ok) }
-    async function login() { try { await api("/api/login", { method: "POST", body: JSON.stringify({ password: $("#pw").value }) }); $("#pw").value = ""; show(true); load() } catch (e) { $("#lerr").textContent = e.message } }
-    $("#lb").onclick = login; $("#pw").onkeydown = e => { if (e.key == "Enter") login() };
-    $("#out").onclick = async () => { await api("/api/logout", { method: "POST" }); show(false) };
+    async function login() { try { const s = await api("/api/login", { method: "POST", body: JSON.stringify({ login: $("#lg").value, password: $("#pw").value }) }); $("#pw").value = ""; $("#lerr").textContent = ""; enter(s) } catch (e) { $("#lerr").textContent = e.message } }
+    let ROLE;
+    function enter(s) {
+      show(s.ok); if (!s.ok) return; ROLE = s.role; $("#who").textContent = s.name + (ROLE == "admin" ? " · Admin" : " · Superviseur");
+      document.querySelectorAll(".adm").forEach(e => e.classList.toggle("hide", ROLE != "admin")); document.querySelector("nav button[data-v=dash]").click(); load()
+    }
+    $("#lb").onclick = login; $("#pw").onkeydown = $("#lg").onkeydown = e => { if (e.key == "Enter") login() };
+    $("#out").onclick = async () => { await api("/api/logout", { method: "POST" }); D = null; show(false) };
     async function load() { try { D = await api("/api/data"); maps(); render(); $("#err").textContent = "" } catch (e) { $("#err").textContent = e.message } }
     function maps() {
       const r = D.ref; M = { dn: {}, sc: {}, zd: {} }; r.delegations.forEach(d => M.dn[d.code] = d.nom);
@@ -332,14 +403,14 @@
     }
     document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
       V = b.dataset.v; document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x == b));
-      ["dash", "suivi", "affectation"].forEach(v => $("#v-" + v).classList.toggle("hide", v != V)); render()
+      ["dash", "suivi", "affectation", "comptes"].forEach(v => $("#v-" + v).classList.toggle("hide", v != V)); render()
     });
     ["f1", "f2", "fd", "zq", "zs"].forEach(i => $("#" + i).oninput = render);
     $("#fr").onclick = () => { ["f1", "f2", "fd"].forEach(i => $("#" + i).value = ""); render() };
 
     function chart(id, cfg) { CH[id] && CH[id].destroy(); CH[id] = new Chart($("#" + id), cfg) }
     const C1 = "#2f7d4f", C2 = "#e0a526", C3 = "#4a90b8";
-    function render() { if (!D) return; V == "dash" ? dash() : grid(V) }
+    function render() { if (!D) return; V == "dash" ? dash() : V == "comptes" ? comptes() : grid(V) }
     function dash() {
       const f1 = $("#f1").value, f2 = $("#f2").value, fd = $("#fd").value;
       const S = D.suivi.filter(r => (!f1 || r.date_jour >= f1) && (!f2 || r.date_jour <= f2) && (!fd || r.Delegation == fd));
@@ -368,7 +439,7 @@
       }).join("");
       const q = $("#zq").value.toLowerCase(), sf = $("#zs").value;
       $("#tzda").innerHTML = "<tr><th>ZDA<th>Secteur<th>Délégation<th class=n>Prévu<th class=n>Réalisé<th>Avancement<th>Statut" + zs.filter(z => (!sf || st(z) == sf) && (!q || `${z.code} ${z.snom}`.toLowerCase().includes(q)))
-        .slice(0, 300).map(z => { const r = byZ[z.code] || 0, s = st(z); return `<tr><td>${z.code}<td>${z.snom || ""}<td>${z.dnom || ""}<td class=n>${z.expl}<td class=n>${r}<td><div class=bar><i style="width:${pc(r, z.expl)}%"></i></div><td><span class="tag ${s == "Terminée" ? "t1" : s == "En cours" ? "t2" : ""}">${s}</span>` }).join("")
+        .slice(0, 600).map(z => { const r = byZ[z.code] || 0, s = st(z); return `<tr><td>${z.code}<td>${z.snom || ""}<td>${z.dnom || ""}<td class=n>${z.expl}<td class=n>${r}<td><div class=bar><i style="width:${pc(r, z.expl)}%"></i></div><td><span class="tag ${s == "Terminée" ? "t1" : s == "En cours" ? "t2" : ""}">${s}</span>` }).join("")
     }
 
     const COLS = {
@@ -409,8 +480,16 @@
       };
       dlg.showModal()
     }
+    async function comptes() {
+      const el = $("#v-comptes"); try {
+        const U = await api("/api/users");
+        el.innerHTML = `<div class=card><h3>Comptes superviseurs</h3><p style="color:var(--mu)">Identifiant = code du superviseur. Communiquez le mot de passe par un canal sûr.</p><div class=tw><table><tr><th>Identifiant<th>Superviseur<th>Compte<th></tr>${U.map(u => `<tr><td>${u.code}<td>${u.nom}<td>${u.actif ? '<span class="tag t1">Actif</span>' : '<span class=tag>Non créé</span>'}<td style="white-space:nowrap"><button class=btn onclick="setPw('${u.code}')">${u.actif ? "Réinitialiser" : "Créer"}</button> ${u.actif ? `<button class="btn d" onclick="offPw('${u.code}')">Désactiver</button>` : ""}`).join("")}</table></div></div>`
+      } catch (e) { el.textContent = e.message }
+    }
+    async function setPw(c) { const p = prompt("Mot de passe (8 caractères min.). Laisser vide pour en générer un :"); if (p === null) return; try { const r = await api(`/api/users/${encodeURIComponent(c)}/password`, { method: "POST", body: JSON.stringify({ password: p }) }); alert(`Identifiant : ${c}\nMot de passe : ${r.password}\n\nNotez-le : il ne sera plus affiché.`); comptes() } catch (e) { alert(e.message) } }
+    async function offPw(c) { if (!confirm("Désactiver ce compte ?")) return; try { await api(`/api/users/${encodeURIComponent(c)}`, { method: "DELETE" }); comptes() } catch (e) { alert(e.message) } }
     async function del(n, id) { if (!confirm("Supprimer cette ligne ?")) return; try { await api(`/api/${n}/${id}`, { method: "DELETE" }); await load() } catch (e) { alert(e.message) } }
-    api("/api/session").then(s => { show(s.ok); s.ok && load() });
+    api("/api/session").then(enter);
   </script>
 </body>
 
