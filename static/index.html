@@ -29,7 +29,12 @@
   --ac2: #9A6700;   /* ~5.1:1 sur blanc (AA) */
   --rd:  #B83227;   /* ~6:1 sur blanc (AA) */
   --on-ac:#FFFFFF;  /* texte sur fond accent (boutons) */
-
+  --ac-soft:#E3F1E9; 
+  --on-ac2:#FFFFFF; 
+  --hover:#F6F8F5;
+  --c2:#D99A1E; 
+  --c3:#2F6F9F; 
+  --c4:#B9C7BB;
   /* Bonus */
   --shadow: 0 1px 3px rgba(20,40,25,.10), 0 4px 12px rgba(20,40,25,.06);
 }
@@ -39,55 +44,108 @@
     --bg:  #121A14;
     --card:#1B261E;
     --bd:  #2E3B31;
-
     --tx:  #E8EFE8;  /* ~14:1 sur la carte */
     --mu:  #9BAA9E;  /* ~6:1 */
-
     --ac:  #4FC084;  /* ~7:1 */
     --ac2: #E8B84A;
     --rd:  #F07178;
     --on-ac:#0B1A10;
+   --ac-soft:#22372A; 
+   --on-ac2:#1A1300; 
+   --hover:#223027;
+   --c2:#E8B84A; 
+   --c3:#6FB1DC; 
+   --c4:#4A5B4E;
 
     --shadow: 0 1px 3px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.3);
   }
 }
-*{box-sizing:border-box}body{margin:0;font:14px/1.45 Arial,sans-serif;background:var(--bg);color:var(--tx)}
-header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--bd);flex-wrap:wrap}
-h1{font-size:18px;margin:0;color:var(--ac)}nav{display:flex;gap:4px;flex:1}
-nav button,.btn{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:7px 14px;border-radius:8px;cursor:pointer;font:inherit}
-nav button.on,.btn.p{background:var(--ac);color:#fff;border-color:var(--ac)}.btn.d{color:var(--rd)}
-main{padding:20px;max-width:1300px;margin:auto}.hide{display:none!important}
-.grid{display:grid;gap:14px}.k{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.c2{grid-template-columns:repeat(auto-fit,minmax(380px,1fr))}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px}
-.kpi b{display:block;font-size:26px;margin-top:4px}.kpi span{color:var(--mu);font-size:12px}
-h3{margin:0 0 10px;font-size:14px}.bar{background:var(--bd);border-radius:6px;height:10px;min-width:80px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ac)}
-.tools{display:flex;gap:10px;margin:14px 0;flex-wrap:wrap;align-items:end}
-label{display:flex;flex-direction:column;font-size:12px;color:var(--mu);gap:3px}
-input,select{padding:7px 9px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit}
-table{width:100%;border-collapse:collapse}th,td{padding:8px;border-bottom:1px solid var(--bd);text-align:left}th{font-size:12px;color:var(--mu)}
-.tw{overflow:auto;max-height:520px}td.n,th.n{text-align:right}
-.tag{padding:2px 8px;border-radius:10px;font-size:11px;background:var(--bd)}.t1{background:var(--ac);color:#fff}.t2{background:var(--ac2);color:#222}
-dialog{border:1px solid var(--bd);border-radius:12px;background:var(--card);color:var(--tx);min-width:340px}
-dialog form{display:grid;gap:10px}#login{max-width:340px;margin:15vh auto}#err,#lerr{color:var(--rd)}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--tx);-webkit-font-smoothing:antialiased}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.hide{display:none!important}
+
+/* En-tête */
+header{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:16px;padding:10px 24px;background:var(--card);border-bottom:1px solid var(--bd);box-shadow:var(--shadow);flex-wrap:wrap}
+h1{font-size:18px;margin:0;color:var(--ac);letter-spacing:.3px;font-weight:700}
+h3{margin:0 0 12px;font-size:15px;font-weight:600}
+nav{display:flex;gap:4px;flex:1}
+nav button{border:0;background:transparent;color:var(--mu);padding:8px 14px;border-radius:8px;cursor:pointer;font:inherit;font-weight:500;transition:background .15s,color .15s}
+nav button:hover{background:var(--ac-soft);color:var(--tx)}
+nav button.on{background:var(--ac);color:var(--on-ac);font-weight:600}
+
+/* Boutons */
+.btn{border:1px solid var(--bd);background:var(--card);color:var(--tx);padding:8px 14px;border-radius:8px;cursor:pointer;font:inherit;font-weight:500;transition:background .15s,border-color .15s}
+.btn:hover{background:var(--hover);border-color:var(--ac)}
+.btn.p{background:var(--ac);color:var(--on-ac);border-color:var(--ac)}
+.btn.p:hover{filter:brightness(1.08)}
+.btn.d{color:var(--rd)}.btn.d:hover{border-color:var(--rd)}
+.btn:disabled{opacity:.6;cursor:wait}
+
+/* Mise en page */
+main{padding:24px;max-width:1300px;margin:auto}
+.grid{display:grid;gap:16px}
+.k{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.c2{grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px;box-shadow:var(--shadow)}
+.kpi{border-top:3px solid var(--ac)}
+.kpi span{display:block;color:var(--mu);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+.kpi b{display:block;font-size:28px;margin-top:6px;line-height:1.1;font-variant-numeric:tabular-nums}
 canvas{max-height:280px}
+
+/* Filtres et formulaires */
+.tools{display:flex;gap:12px;margin:16px 0;flex-wrap:wrap;align-items:end}
+label{display:flex;flex-direction:column;font-size:12px;font-weight:600;color:var(--mu);gap:4px}
+input,select{padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit;font-weight:400;transition:border-color .15s,box-shadow .15s}
+input:focus,select:focus{outline:0;border-color:var(--ac);box-shadow:0 0 0 3px var(--ac-soft)}
+
+/* Tableaux */
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px 12px;border-bottom:1px solid var(--bd);text-align:left}
+th{font-size:12px;font-weight:600;color:var(--mu);text-transform:uppercase;letter-spacing:.3px;white-space:nowrap}
+.tw{overflow:auto;max-height:520px;border-radius:8px}
+.tw th{position:sticky;top:0;background:var(--card);z-index:1;box-shadow:0 1px 0 var(--bd)}
+.tw tr:hover td{background:var(--hover)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+.bar{background:var(--bd);border-radius:6px;height:8px;min-width:80px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ac);border-radius:6px;transition:width .4s}
+.tag{padding:3px 10px;border-radius:999px;font-size:11px;font-weight:600;background:var(--bd);color:var(--tx);white-space:nowrap}
+.t1{background:var(--ac);color:var(--on-ac)}
+.t2{background:var(--c2);color:#1A1300}
+
+/* Dialogue */
+dialog{border:1px solid var(--bd);border-radius:14px;background:var(--card);color:var(--tx);min-width:min(420px,92vw);padding:20px;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+dialog::backdrop{background:rgba(10,20,12,.55);backdrop-filter:blur(2px)}
+dialog form{display:grid;gap:12px}
+
+/* Connexion */
+#login{max-width:380px;margin:12vh auto;padding:28px}
+#err,#lerr{color:var(--rd);font-weight:500}
+
+/* Marque */
 .brand{display:flex;align-items:center;gap:10px;flex-shrink:0}
 .logo{height:36px;width:auto;max-width:140px;object-fit:contain;flex-shrink:0;display:block}
 #login .logo{height:56px;margin:0 auto 12px}
-.ft{text-align:center;color:var(--mu);font-size:12px;padding:20px 12px}
+.ft{text-align:center;color:var(--mu);font-size:12px;padding:24px 12px}
+
+/* Menu utilisateur */
 .um{position:relative;margin-left:auto}
 .ub{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:999px;cursor:pointer;font:inherit}
 .ub:hover,.ub[aria-expanded=true]{border-color:var(--ac)}
 .ub svg{width:14px;height:14px;transition:transform .15s}.ub[aria-expanded=true] svg{transform:rotate(180deg)}
-.av{width:30px;height:30px;border-radius:50%;background:var(--ac);color:#fff;display:grid;place-items:center;font-weight:700;font-size:12px}
+.av{width:30px;height:30px;border-radius:50%;background:var(--ac);color:var(--on-ac);display:grid;place-items:center;font-weight:700;font-size:12px}
 .un{display:flex;flex-direction:column;text-align:left;line-height:1.15}.un b{font-size:13px}.un small{color:var(--mu);font-size:11px}
-.umenu{display:none;position:absolute;right:0;top:calc(100% + 8px);min-width:230px;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:6px;z-index:50}
+.umenu{display:none;position:absolute;right:0;top:calc(100% + 8px);min-width:230px;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:6px;z-index:50}
 .umenu.open{display:block}
 .umenu .uh{padding:8px 10px 10px;display:flex;flex-direction:column;border-bottom:1px solid var(--bd);margin-bottom:6px}.uh small{color:var(--mu)}
-.umenu button,.umenu a{display:block;width:100%;text-align:left;padding:8px 10px;border:0;background:none;color:var(--tx);border-radius:8px;cursor:pointer;font:inherit;text-decoration:none}
-.umenu button:hover,.umenu a:hover{background:var(--bg)}.umenu .dg{color:var(--rd)}
+.umenu button,.umenu a{display:block;width:100%;text-align:left;padding:9px 10px;border:0;background:none;color:var(--tx);border-radius:8px;cursor:pointer;font:inherit;text-decoration:none}
+.umenu button:hover,.umenu a:hover{background:var(--hover)}.umenu .dg{color:var(--rd)}
 .umenu hr{border:0;border-top:1px solid var(--bd);margin:6px 0}
+
 @media(prefers-color-scheme:dark){.logo{background:#fff;border-radius:6px;padding:3px}}
-@media(max-width:640px){header{padding:10px 12px;gap:10px}.brand h1{font-size:16px}.logo{height:30px}nav{order:3;flex-basis:100%;overflow-x:auto}nav button{white-space:nowrap}main{padding:12px}.un{display:none}.ub{padding:3px}}
+@media(max-width:640px){header{padding:10px 12px;gap:10px}.brand h1{font-size:16px}.logo{height:30px}nav{order:3;flex-basis:100%;overflow-x:auto}nav button{white-space:nowrap}main{padding:12px}.un{display:none}.ub{padding:3px}.kpi b{font-size:24px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body>
 <div id="login" class="card"><img class="logo" src="/static/assets/logo.png" alt="RGA" decoding="async" onerror="this.remove()"><h1 style="text-align:center">CRDA NABEUL</h1><p style="color:var(--mu)">Accès protégé par mot de passe</p>
 <label>Identifiant<input id="lg" autocomplete="username" autofocus></label><label style="margin-top:8px">Mot de passe<input type="password" id="pw" autocomplete="current-password"></label><p id="lerr"></p><button class="btn p" id="lb" style="width:100%">Se connecter</button></div>
@@ -149,9 +207,21 @@ mn.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
 $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
 
 function chart(id,cfg){CH[id]&&CH[id].destroy();CH[id]=new Chart($("#"+id),cfg)}
-const C1="#2f7d4f",C2="#e0a526",C3="#4a90b8";
+const cv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let C1,C2,C3,C4;
+function themeCharts(){
+ C1=cv("--ac");C2=cv("--c2");C3=cv("--c3");C4=cv("--c4");
+ Chart.defaults.color=cv("--mu");
+ Chart.defaults.borderColor=cv("--bd");
+ Chart.defaults.font.family=getComputedStyle(document.body).fontFamily;
+ Chart.defaults.plugins.legend.labels.usePointStyle=true;
+ Chart.defaults.elements.bar.borderRadius=4;
+ Chart.defaults.elements.arc.borderColor=cv("--card");
+}
+matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>render());
 function render(){if(!D)return;V=="dash"?dash():V=="comptes"?comptes():V=="profil"?profil():grid(V)}
 function dash(){
+ themeCharts();
  const f1=$("#f1").value,f2=$("#f2").value,fd=$("#fd").value;
  const S=D.suivi.filter(r=>(!f1||r.date_jour>=f1)&&(!f2||r.date_jour<=f2)&&(!fd||r.Delegation==fd));
  const zs=Object.values(M.zd).filter(z=>!fd||z.dnom==fd);
@@ -168,11 +238,11 @@ function dash(){
  chart("ch1",{data:{labels:days.map(d=>d.slice(5).split("-").reverse().join("/")),datasets:[{type:"bar",label:"Par jour",data:days.map(d=>dd[d]),backgroundColor:C1},{type:"line",label:"Cumul",data:days.map(d=>cu+=dd[d]),borderColor:C2,yAxisID:"y2",tension:.2}]},options:{scales:{y2:{position:"right",grid:{drawOnChartArea:false}}}}});
  const dl=D.ref.delegations.map(d=>d.nom).filter(n=>!fd||n==fd),P={},R={};
  Object.values(M.zd).forEach(z=>P[z.dnom]=(P[z.dnom]||0)+(+z.expl||0));S.forEach(r=>R[r.Delegation]=(R[r.Delegation]||0)+(+r.nbre_Entretien||0));
- chart("ch2",{type:"bar",data:{labels:dl,datasets:[{label:"Prévu",data:dl.map(n=>P[n]||0),backgroundColor:"#b9c7bb"},{label:"Réalisé",data:dl.map(n=>R[n]||0),backgroundColor:C1}]}});
+ chart("ch2",{type:"bar",data:{labels:dl,datasets:[{label:"Prévu",data:dl.map(n=>P[n]||0),backgroundColor:C4},{label:"Réalisé",data:dl.map(n=>R[n]||0),backgroundColor:C1}]}});
  const iv={};S.forEach(r=>iv[r.Interviewer]=(iv[r.Interviewer]||0)+(+r.nbre_Entretien||0));const il=Object.keys(iv).sort((a,b)=>iv[b]-iv[a]);
  chart("ch3",{type:"bar",data:{labels:il,datasets:[{label:"Entretiens",data:il.map(n=>iv[n]),backgroundColor:C3}]},options:{indexAxis:"y"}});
  const st=z=>{const r=byZ[z.code]||0;return r&&r>=z.expl?"Terminée":r?"En cours":"Non démarrée"},cnt={Terminée:0,"En cours":0,"Non démarrée":0};zs.forEach(z=>cnt[st(z)]++);
- chart("ch4",{type:"doughnut",data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:[C1,C2,"#b9c7bb"]}]}});
+ chart("ch4",{type:"doughnut",data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:[C1,C2,C4]}]}});
  $("#tdel").innerHTML="<tr><th>Délégation<th class=n>ZDA<th class=n>Prévu<th class=n>Réalisé<th>Avancement"+dl.map(n=>{const zz=zs.filter(z=>z.dnom==n),p=P[n]||0,r=R[n]||0;
   return`<tr><td>${n}<td class=n>${zz.length}<td class=n>${fmt(p)}<td class=n>${fmt(r)}<td><div style="display:flex;gap:8px;align-items:center"><div class=bar style="flex:1"><i style="width:${pc(r,p)}%"></i></div>${pc(r,p).toFixed(0)}%</div>`}).join("");
  const q=$("#zq").value.toLowerCase(),sf=$("#zs").value;
@@ -190,7 +260,7 @@ function openForm(n,id){const r=id?D[n].find(x=>x.id==id):{},d=D.ref,dl=n=="suiv
  const sects=()=>d.sectors.filter(s=>s.deleg==dcode);
  $("#frm").innerHTML=`<h3>${id?"Modifier":"Ajouter"}</h3><label>Date<input type=date name=d required value="${r.date_jour||r.Jour||new Date().toISOString().slice(0,10)}"></label>
  <label>Délégation<select name=g>${opt(dl,dn)}</select></label>
- ${n=="suivi"?`<label>ZDA<select name=z></select></label><label>Enquêteur<select name=i></select><small id=sup style="color:var(--mu)"></small></label><label><span>Entretiens <i style="color:blue;font-weight: bold;">Approuvés</i></span><input type=number min=0 name=n required value="${r.nbre_Entretien??""}"></label>`
+ ${n=="suivi"?`<label>ZDA<select name=z></select></label><label>Enquêteur<select name=i></select><small id=sup style="color:var(--mu)"></small></label><label><span>Entretiens <i style="color:var(--ac);font-weight:700;font-style:normal">Approuvés</i></span><input type=number min=0 name=n required value="${r.nbre_Entretien??""}"></label>`
  :`<label>Secteur<select name=s></select></label><label>ZDA<select name=z></select></label><label>Superviseur<select name=p>${opt(d.supervisors.map(x=>x.nom),r.Supervisor)}</select></label>`}
  <p id=fe style="color:var(--rd);margin:0"></p><div style="display:flex;gap:8px;justify-content:flex-end"><button type=button class=btn onclick="dlg.close()">Annuler</button><button class="btn p">Enregistrer</button></div>`;
  const f=$("#frm"),fill=()=>{const code=Object.keys(M.dn).find(k=>M.dn[k]==f.g.value);
