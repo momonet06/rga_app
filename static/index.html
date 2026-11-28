@@ -12,8 +12,45 @@
 <link rel="apple-touch-icon" href="/assets/logo.png">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style>
-:root{--bg:#EBEBEB;--card:#fff;--tx:#1d2a1f;--mu:#6b786d;--ac:#239F61;--ac2:#e0a526;--bd:#cccdc8;--rd:#c0392b}
-@media(prefers-color-scheme:dark){:root{--bg:#1e293b;--card:#e2e8f0;--tx:#e8efe8;--mu:#93a095;--ac:#56b97c;--ac2:#e8b84a;--bd:#2a352b;--rd:#e66}}
+::root{
+  color-scheme: light dark;
+
+  /* Surfaces */
+  --bg:  #F3F5F2;
+  --card:#FFFFFF;
+  --bd:  #D5D9D3;
+
+  /* Texte */
+  --tx:  #1A261C;   /* contraste ~15:1 sur la carte */
+  --mu:  #5A675C;   /* ~5.9:1, texte secondaire lisible */
+
+  /* Accents */
+  --ac:  #1B7F4C;   /* ~5.2:1 sur blanc (AA) */
+  --ac2: #9A6700;   /* ~5.1:1 sur blanc (AA) */
+  --rd:  #B83227;   /* ~6:1 sur blanc (AA) */
+  --on-ac:#FFFFFF;  /* texte sur fond accent (boutons) */
+
+  /* Bonus */
+  --shadow: 0 1px 3px rgba(20,40,25,.10), 0 4px 12px rgba(20,40,25,.06);
+}
+
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:  #121A14;
+    --card:#1B261E;
+    --bd:  #2E3B31;
+
+    --tx:  #E8EFE8;  /* ~14:1 sur la carte */
+    --mu:  #9BAA9E;  /* ~6:1 */
+
+    --ac:  #4FC084;  /* ~7:1 */
+    --ac2: #E8B84A;
+    --rd:  #F07178;
+    --on-ac:#0B1A10;
+
+    --shadow: 0 1px 3px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.3);
+  }
+}
 *{box-sizing:border-box}body{margin:0;font:14px/1.45 Arial,sans-serif;background:var(--bg);color:var(--tx)}
 header{display:flex;align-items:center;gap:16px;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--bd);flex-wrap:wrap}
 h1{font-size:18px;margin:0;color:var(--ac)}nav{display:flex;gap:4px;flex:1}
