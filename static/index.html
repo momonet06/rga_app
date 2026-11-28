@@ -134,7 +134,18 @@ dialog form{display:grid;gap:12px}
 .ub{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:999px;cursor:pointer;font:inherit}
 .ub:hover,.ub[aria-expanded=true]{border-color:var(--ac)}
 .ub svg{width:14px;height:14px;transition:transform .15s}.ub[aria-expanded=true] svg{transform:rotate(180deg)}
-.av{width:30px;height:30px;border-radius:50%;background:var(--ac);color:var(--on-ac);display:grid;place-items:center;font-weight:700;font-size:12px}
+.av{
+  width:30px;
+  height:30px;
+  border-radius:50%;
+  background:#c2600a;
+  color:#FFFFFF;
+  display:grid;
+  place-items:center;
+  font-weight:700;
+  font-size:12px;
+  box-shadow:0 0 0 2px var(--card), 0 0 0 3px #c2600a;
+}
 .un{display:flex;flex-direction:column;text-align:left;line-height:1.15}.un b{font-size:13px}.un small{color:var(--mu);font-size:11px}
 .umenu{display:none;position:absolute;right:0;top:calc(100% + 8px);min-width:230px;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:6px;z-index:50}
 .umenu.open{display:block}
