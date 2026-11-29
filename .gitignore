@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Donnees sensibles du projet RGA (ne jamais versionner) ---
+users.json
+suivi_rga.xlsx
+*.xlsx
+*.xls
+*.csv
+.env.*
+!.env.example
