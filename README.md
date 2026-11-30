@@ -1,1 +1,80 @@
+# RGA 2026/2027 – Suivi des entretiens (CRDA Nabeul)
+
 Application web pour le suivi des entretiens réalisés dans le Gouvernorat de Nabeul au profit du projet RGA 2026/2027.
+Flask + MongoDB, hébergée sur Render.
+
+## Structure
+
+```
+app.py                  point d'entrée (gunicorn app:app)
+rga/
+  __init__.py           fabrique create_app()
+  config.py             variables d'environnement + .env (Settings)
+  db.py, ctx.py         connexion MongoDB, accès à cfg / db / throttle
+  auth.py               sessions, décorateurs @auth / @admin, expiration par inactivité
+  security.py           HTTPS, CSRF, en-têtes (CSP stricte), cache, compression gzip
+  throttle.py           limiteur de tentatives de connexion
+  validation.py         validation des lignes suivi / affectation
+  site.py               rendu du gabarit HTML (URL publique, version des assets)
+  errors.py             erreurs JSON (API) et vraie page 404
+  templates/index.html  gabarit de la page d'accueil (SEO)
+  routes/               auth_routes, data_routes, admin_routes, site_routes
+static/
+  css/app.css
+  js/                   core, session (inactivité), dashboard, tables, account, main
+  assets/               logo, Chart.js (chargé seulement après connexion)
+scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
+tests/                  39 tests (python -m unittest discover -s tests -t .)
+render.yaml             blueprint Render (optionnel)
+```
+
+## Lancer en local
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env          # puis renseigner APP_PASSWORD, MONGO_URI…
+python app.py                 # http://127.0.0.1:5000
+python -m unittest discover -s tests -t .
+```
+
+## Variables d'environnement
+
+| Variable | Rôle |
+|---|---|
+| `APP_PASSWORD` | mot de passe administrateur (12 caractères minimum en production) |
+| `SECRET_KEY` | clé de signature des sessions (32+ caractères aléatoires) |
+| `MONGO_URI`, `MONGO_DB` | base MongoDB (obligatoire en production) |
+| `ADMIN_LOGIN` | identifiant administrateur (défaut `admin`) |
+| `PUBLIC_URL` | URL publique : canonical, Open Graph, `robots.txt`, `sitemap.xml` |
+| `SESSION_IDLE_SECONDS` | expiration par inactivité, défaut **300 (5 min)** |
+| `SESSION_MAX_SECONDS` | durée absolue maximale d'une session, défaut 28800 (8 h) |
+| `OWNER_NAME`, `OWNER_PHONE` | coordonnées affichées **uniquement à l'administrateur connecté** |
+
+En production (variable `RENDER` présente), l'application refuse de démarrer avec une configuration faible.
+
+## Déploiement sur Render
+
+- Build : `pip install -r requirements.txt`
+- Démarrage : `gunicorn app:app --workers 1 --threads 4 --timeout 60 --access-logfile -`
+  (un seul worker : le limiteur de tentatives de connexion est en mémoire)
+- Health check : `/healthz`
+- `runtime.txt` n'est pas lu par Render : fixer la version de Python avec la variable `PYTHON_VERSION` si besoin.
+
+## Expiration de session (5 minutes)
+
+Règle appliquée **des deux côtés** :
+
+- **Serveur** : chaque requête API authentifiée met à jour l'heure de dernière activité ; au-delà de 5 min sans requête,
+  la session est détruite (401 `expired`). `/api/session` est en lecture seule et ne prolonge pas la session.
+  `/api/ping` sert de signal d'activité. Durée absolue maximale : 8 h.
+- **Navigateur** (`static/js/session.js`) : toute action repousse l'échéance ; 30 s avant la fin une fenêtre propose
+  « Rester connecté » ; à l'échéance, déconnexion, effacement des données affichées et message sur l'écran de connexion.
+  L'activité et la déconnexion sont partagées entre onglets.
+
+## SEO – à faire après le déploiement
+
+1. Renseigner `PUBLIC_URL` (ou votre domaine personnalisé) puis redéployer.
+2. Google Search Console : ajouter la propriété, soumettre `/sitemap.xml`, tester `/` avec « Inspection d'URL ».
+3. Seule la page d'accueil est indexable ; l'API et les données restent derrière l'authentification (`noindex`).
+4. Idéal : ajouter une image Open Graph de 1200×630 px (le logo actuel est petit).
+5. Plan Render gratuit : le service s'endort après ~15 min d'inactivité, ce qui ralentit le crawl.

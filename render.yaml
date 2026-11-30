@@ -1,0 +1,28 @@
+# Blueprint Render (optionnel). Pour un service existant, reportez simplement la commande de démarrage
+# et les variables d'environnement dans le tableau de bord.
+services:
+  - type: web
+    name: rga-app
+    runtime: python
+    plan: free                 # le plan gratuit s'endort après ~15 min : passer à une offre payante pour un meilleur crawl
+    buildCommand: pip install -r requirements.txt
+    # UN worker + threads : le limiteur de tentatives de connexion est en mémoire (compteur exact).
+    startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 60 --access-logfile -
+    healthCheckPath: /healthz
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: APP_PASSWORD
+        sync: false
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB
+        value: rga
+      - key: ADMIN_LOGIN
+        value: admin
+      - key: PUBLIC_URL
+        sync: false
+      - key: SESSION_IDLE_SECONDS
+        value: "300"
+      - key: OWNER_PHONE
+        sync: false
