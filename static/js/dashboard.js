@@ -1,0 +1,48 @@
+"use strict";
+/* Tableau de bord : graphiques (Chart.js chargé à la demande, après connexion) et tableaux de synthèse. */
+let chartLoad;
+function ensureChart(){
+ if(window.Chart)return Promise.resolve();
+ return chartLoad||(chartLoad=new Promise((ok,ko)=>{
+  const s=document.createElement("script");s.src=document.body.dataset.chart;s.onload=ok;
+  s.onerror=()=>{chartLoad=null;ko(new Error("Chart.js"))};document.head.appendChild(s)}))}
+function chart(id,cfg){CH[id]&&CH[id].destroy();CH[id]=new Chart($("#"+id),cfg)}
+const cv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let C1,C2,C3,C4;
+function themeCharts(){
+ C1=cv("--ac");C2=cv("--c2");C3=cv("--c3");C4=cv("--c4");
+ Chart.defaults.color=cv("--mu");
+ Chart.defaults.borderColor=cv("--bd");
+ Chart.defaults.font.family=getComputedStyle(document.body).fontFamily;
+ Chart.defaults.plugins.legend.labels.usePointStyle=true;
+ Chart.defaults.elements.bar.borderRadius=4;
+ Chart.defaults.elements.arc.borderColor=cv("--card");
+}
+function dash(){
+ themeCharts();
+ const f1=$("#f1").value,f2=$("#f2").value,fd=$("#fd").value;
+ const S=D.suivi.filter(r=>(!f1||r.date_jour>=f1)&&(!f2||r.date_jour<=f2)&&(!fd||r.Delegation==fd));
+ const zs=Object.values(M.zd).filter(z=>!fd||z.dnom==fd);
+ const prev=zs.reduce((a,z)=>a+(+z.expl||0),0),real=S.reduce((a,r)=>a+(+r.nbre_Entretien||0),0);
+ const byZ={};S.forEach(r=>byZ[r.ZDA]=(byZ[r.ZDA]||0)+(+r.nbre_Entretien||0));
+ const days=[...new Set(S.map(r=>r.date_jour))].sort(),avg=days.length?real/days.length:0;
+ const inter=new Set(S.map(r=>r.Interviewer)),aff=new Set(D.affectation.filter(r=>!fd||r.Delegation==fd).map(r=>r.ZDA));
+ const cov=Object.keys(byZ).filter(k=>byZ[k]>0).length,rest=Math.max(prev-real,0);
+ const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %"],["Entretiens réalisés",fmt(real)],["Exploitations prévues",fmt(prev)],["Reste à réaliser",fmt(rest)],
+  ["ZDA couvertes",`${cov} / ${zs.length}`],["ZDA affectées",`${[...aff].filter(z=>M.zd[z]).length} / ${zs.length}`],["Enquêteurs actifs",inter.size],
+  ["Moyenne / jour",avg.toFixed(1)],["Jours restants (estim.)",avg?Math.ceil(rest/avg):"—"],["Dernière saisie",days.length?days[days.length-1].split("-").reverse().join("/"):"—"]];
+ $("#kpis").innerHTML=K.map(k=>`<div class="card kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join("");
+ const dd={};S.forEach(r=>dd[r.date_jour]=(dd[r.date_jour]||0)+(+r.nbre_Entretien||0));let cu=0;
+ chart("ch1",{data:{labels:days.map(d=>d.slice(5).split("-").reverse().join("/")),datasets:[{type:"bar",label:"Par jour",data:days.map(d=>dd[d]),backgroundColor:C1},{type:"line",label:"Cumul",data:days.map(d=>cu+=dd[d]),borderColor:C2,yAxisID:"y2",tension:.2}]},options:{scales:{y2:{position:"right",grid:{drawOnChartArea:false}}}}});
+ const dl=D.ref.delegations.map(d=>d.nom).filter(n=>!fd||n==fd),P={},R={};
+ Object.values(M.zd).forEach(z=>P[z.dnom]=(P[z.dnom]||0)+(+z.expl||0));S.forEach(r=>R[r.Delegation]=(R[r.Delegation]||0)+(+r.nbre_Entretien||0));
+ chart("ch2",{type:"bar",data:{labels:dl,datasets:[{label:"Prévu",data:dl.map(n=>P[n]||0),backgroundColor:C4},{label:"Réalisé",data:dl.map(n=>R[n]||0),backgroundColor:C1}]}});
+ const iv={};S.forEach(r=>iv[r.Interviewer]=(iv[r.Interviewer]||0)+(+r.nbre_Entretien||0));const il=Object.keys(iv).sort((a,b)=>iv[b]-iv[a]);
+ chart("ch3",{type:"bar",data:{labels:il,datasets:[{label:"Entretiens",data:il.map(n=>iv[n]),backgroundColor:C3}]},options:{indexAxis:"y"}});
+ const st=z=>{const r=byZ[z.code]||0;return r&&r>=z.expl?"Terminée":r?"En cours":"Non démarrée"},cnt={Terminée:0,"En cours":0,"Non démarrée":0};zs.forEach(z=>cnt[st(z)]++);
+ chart("ch4",{type:"doughnut",data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:[C1,C2,C4]}]}});
+ $("#tdel").innerHTML="<tr><th>Délégation<th class=n>ZDA<th class=n>Prévu<th class=n>Réalisé<th>Avancement"+dl.map(n=>{const zz=zs.filter(z=>z.dnom==n),p=P[n]||0,r=R[n]||0;
+  return`<tr><td>${esc(n)}<td class=n>${zz.length}<td class=n>${fmt(p)}<td class=n>${fmt(r)}<td><div style="display:flex;gap:8px;align-items:center"><div class=bar style="flex:1"><i style="width:${pc(r,p)}%"></i></div>${pc(r,p).toFixed(0)}%</div>`}).join("");
+ const q=$("#zq").value.toLowerCase(),sf=$("#zs").value;
+ $("#tzda").innerHTML="<tr><th>ZDA<th>Secteur<th>Délégation<th class=n>Prévu<th class=n>Réalisé<th>Avancement<th>Statut"+zs.filter(z=>(!sf||st(z)==sf)&&(!q||`${z.code} ${z.snom}`.toLowerCase().includes(q)))
+  .slice(0,300).map(z=>{const r=byZ[z.code]||0,s=st(z);return`<tr><td>${esc(z.code)}<td>${esc(z.snom)}<td>${esc(z.dnom)}<td class=n>${esc(z.expl)}<td class=n>${r}<td><div class=bar><i style="width:${pc(r,z.expl)}%"></i></div><td><span class="tag ${s=="Terminée"?"t1":s=="En cours"?"t2":""}">${s}</span>`}).join("")}

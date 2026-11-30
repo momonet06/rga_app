@@ -1,0 +1,367 @@
+"""Tests de l'application : sécurité (session 5 min), SEO, droits, configuration.
+
+Lancer :  python -m unittest discover -s tests -t .
+"""
+import datetime as dt
+import gzip
+import re
+import unittest
+from unittest import mock
+
+try:
+    import pymongo  # noqa: F401
+except ImportError:   # environnement sans MongoDB : on utilise le faux en mémoire
+    from tests import fakes
+    fakes.install()
+
+from werkzeug.security import generate_password_hash
+
+from rga import clock, create_app
+from rga.config import Settings, read_dotenv
+
+ENV = {"APP_PASSWORD": "motdepasse-admin-12", "SECRET_KEY": "k" * 40, "PUBLIC_URL": "https://exemple.test"}
+JSON = {"Content-Type": "application/json"}
+
+
+def seed(db):
+    db.delegations.insert_one({"code": "D1", "nom": "Nabeul"})
+    db.sectors.insert_one({"deleg": "D1", "code": "S1", "nom": "Secteur 1"})
+    db.zda.insert_one({"sect": "S1", "code": 101, "expl": 50})
+    db.zda.insert_one({"sect": "S1", "code": 102, "expl": 30})
+    db.supervisors.insert_one({"code": "S01", "nom": "Ali", "email": "", "gsm": ""})
+    db.supervisors.insert_one({"code": "S02", "nom": "Sami", "email": "", "gsm": ""})
+    db.interviewers.insert_one({"code_s": "S01", "code": "E1", "nom": "Enq1"})
+    db.interviewers.insert_one({"code_s": "S02", "code": "E2", "nom": "Enq2"})
+    day = dt.datetime(2026, 11, 1)
+    db.affectation.insert_one({"Jour": day, "Delegation": "Nabeul", "Secteur": "Secteur 1", "ZDA": 101, "Supervisor": "Ali"})
+    db.affectation.insert_one({"Jour": day, "Delegation": "Nabeul", "Secteur": "Secteur 1", "ZDA": 102, "Supervisor": "Sami"})
+    db.users.insert_one({"code": "S01", "hash": generate_password_hash("passe-ali-123")})
+    db.users.insert_one({"code": "S02", "hash": generate_password_hash("passe-sami-123")})
+
+
+class Base(unittest.TestCase):
+    env = ENV
+
+    def setUp(self):
+        self.t = 1_000_000.0
+        p = mock.patch.object(clock, "now", lambda: self.t)
+        p.start()
+        self.addCleanup(p.stop)
+        s = mock.patch("time.sleep")
+        s.start()
+        self.addCleanup(s.stop)
+        self.app = create_app(dict(self.env), dotenv=False)
+        self.db = self.app.extensions["rga.db"]
+        seed(self.db)
+        self.c = self.app.test_client()
+
+    def login(self, c=None, login="admin", pw="motdepasse-admin-12"):
+        return (c or self.c).post("/api/login", json={"login": login, "password": pw})
+
+
+class SessionTests(Base):
+    def test_login_returns_idle_settings(self):
+        r = self.login()
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertEqual((j["idle_max"], j["idle_ttl"]), (300, 300))
+        self.assertEqual(j["contact"]["name"], "Jhinaoui Med")   # coordonnées visibles seulement connecté
+
+    def test_wrong_password(self):
+        self.assertEqual(self.login(pw="mauvais").status_code, 401)
+
+    def test_expires_after_5_minutes_of_inactivity(self):
+        self.login()
+        self.t += 299
+        self.assertEqual(self.c.get("/api/data").status_code, 200)   # activité : repousse l'échéance
+        self.t += 299
+        self.assertEqual(self.c.get("/api/data").status_code, 200)
+        self.t += 301                                                 # 5 min 01 s sans requête
+        r = self.c.get("/api/data")
+        self.assertEqual(r.status_code, 401)
+        self.assertTrue(r.get_json()["expired"])
+        self.assertEqual(self.c.get("/api/data").status_code, 401)    # et la session est bien détruite
+
+    def test_session_status_is_read_only(self):
+        self.login()
+        self.t += 200
+        j = self.c.get("/api/session").get_json()
+        self.assertEqual(j["idle_ttl"], 100)
+        self.t += 101                                                 # /api/session n'a pas prolongé
+        self.assertEqual(self.c.get("/api/data").status_code, 401)
+
+    def test_session_status_reports_expiry(self):
+        self.login()
+        self.t += 301
+        j = self.c.get("/api/session").get_json()
+        self.assertFalse(j["ok"])
+        self.assertTrue(j["expired"])
+
+    def test_ping_extends_session(self):
+        self.login()
+        for _ in range(5):
+            self.t += 250
+            self.assertEqual(self.c.post("/api/ping", json={}).status_code, 200)
+        self.assertEqual(self.c.get("/api/data").status_code, 200)    # 1250 s écoulées, toujours connecté
+
+    def test_ping_requires_login(self):
+        self.assertEqual(self.c.post("/api/ping", json={}).status_code, 401)
+
+    def test_absolute_lifetime(self):
+        app = create_app(dict(ENV, SESSION_MAX_SECONDS="1000"), dotenv=False)
+        seed(app.extensions["rga.db"])
+        c = app.test_client()
+        self.login(c)
+        for _ in range(4):
+            self.t += 240
+            self.assertEqual(c.get("/api/data").status_code, 200)     # actif en continu…
+        self.t += 100                                                 # …mais 1060 s > durée absolue
+        self.assertEqual(c.get("/api/data").status_code, 401)
+
+    def test_logout(self):
+        self.login()
+        self.c.post("/api/logout", json={})
+        self.assertEqual(self.c.get("/api/data").status_code, 401)
+
+    def test_login_throttle(self):
+        for _ in range(5):
+            self.assertEqual(self.login(pw="x").status_code, 401)
+        r = self.login()                                              # même le bon mot de passe est refusé
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("Retry-After", r.headers)
+        self.t += 301
+        self.assertEqual(self.login().status_code, 200)
+
+    def test_session_cookie_does_not_leak_password_hash(self):
+        self.login(login="S01", pw="passe-ali-123")
+        with self.c.session_transaction() as s:
+            h = self.db.users.find_one({"code": "S01"})["hash"]
+            self.assertEqual(len(s["pv"]), 16)
+            self.assertNotEqual(s["pv"], h[-16:])
+
+
+class CsrfTests(Base):
+    def test_form_post_rejected(self):
+        r = self.c.post("/api/login", data={"login": "admin", "password": "x"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_foreign_origin_rejected(self):
+        r = self.c.post("/api/login", json={"login": "admin", "password": "x"}, headers={"Origin": "https://evil.test"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_cross_site_fetch_metadata_rejected(self):
+        r = self.c.post("/api/login", json={}, headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_delete_without_json_content_type_rejected(self):
+        self.login()
+        self.assertEqual(self.c.delete("/api/users/S02").status_code, 403)
+
+    def test_same_origin_ok(self):
+        r = self.c.post("/api/login", json={"login": "admin", "password": "motdepasse-admin-12"},
+                        headers={"Origin": "http://localhost"})
+        self.assertEqual(r.status_code, 200)
+
+
+class RightsTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.sup = self.app.test_client()
+        self.login(self.sup, "S01", "passe-ali-123")
+
+    def test_supervisor_sees_only_own_scope(self):
+        j = self.sup.get("/api/data").get_json()
+        self.assertEqual([a["ZDA"] for a in j["affectation"]], [101])
+        self.assertEqual([z["code"] for z in j["ref"]["zda"]], [101])
+        self.assertEqual([i["code"] for i in j["ref"]["interviewers"]], ["E1"])
+
+    def test_supervisor_login_is_case_insensitive(self):
+        self.assertEqual(self.login(self.app.test_client(), "s01", "passe-ali-123").status_code, 200)
+
+    def row(self, zda=101, who="Enq1"):
+        return {"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": zda, "Interviewer": who, "nbre_Entretien": 4}
+
+    def test_add_edit_delete_own_zda(self):
+        r = self.sup.post("/api/suivi", json=self.row())
+        self.assertEqual(r.status_code, 200)
+        rid = r.get_json()["id"]
+        self.assertEqual(self.sup.put(f"/api/suivi/{rid}", json=self.row()).status_code, 200)
+        self.assertEqual(self.sup.delete(f"/api/suivi/{rid}", headers=JSON).status_code, 200)
+
+    def test_cannot_use_other_supervisors_zda_or_interviewer(self):
+        self.assertEqual(self.sup.post("/api/suivi", json=self.row(zda=102)).status_code, 400)
+        self.assertEqual(self.sup.post("/api/suivi", json=self.row(who="Enq2")).status_code, 400)
+
+    def test_cannot_touch_foreign_row_or_affectation(self):
+        adm = self.app.test_client()
+        self.login(adm)
+        rid = adm.post("/api/suivi", json=self.row(zda=102, who="Enq2")).get_json()["id"]
+        self.assertEqual(self.sup.delete(f"/api/suivi/{rid}", headers=JSON).status_code, 403)
+        self.assertEqual(self.sup.put(f"/api/suivi/{rid}", json=self.row()).status_code, 403)
+        self.assertEqual(self.sup.post("/api/affectation", json={}).status_code, 403)
+
+    def test_supervisor_cannot_use_admin_endpoints(self):
+        self.assertEqual(self.sup.get("/api/users").status_code, 403)
+        self.assertEqual(self.sup.get("/api/export").status_code, 403)
+
+    def test_invalid_input(self):
+        self.assertEqual(self.sup.post("/api/suivi", json={"x": 1}).status_code, 400)
+        self.assertEqual(self.sup.post("/api/nimporte", json={}).status_code, 404)
+        self.assertEqual(self.sup.delete("/api/suivi/pas-un-id", headers=JSON).status_code, 404)
+
+    def test_password_change_invalidates_other_sessions(self):
+        other = self.app.test_client()
+        self.login(other, "S01", "passe-ali-123")
+        r = self.sup.post("/api/profile/password", json={"current": "passe-ali-123", "new": "nouveau-passe-9"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.sup.get("/api/data").status_code, 200)     # session courante conservée
+        self.assertEqual(other.get("/api/data").status_code, 401)        # l'autre est révoquée
+
+    def test_admin_reset_revokes_supervisor_session(self):
+        adm = self.app.test_client()
+        self.login(adm)
+        r = adm.post("/api/users/S01/password", json={"password": "reinit-12345"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.sup.get("/api/data").status_code, 401)
+        self.assertEqual(adm.delete("/api/users/S02", headers=JSON).status_code, 200)
+
+
+class AdminTests(Base):
+    def test_export_xlsx_and_users(self):
+        self.login()
+        r = self.c.get("/api/export")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.data.startswith(b"PK"))
+        users = self.c.get("/api/users").get_json()
+        self.assertEqual({u["code"] for u in users}, {"S01", "S02"})
+
+
+class SeoAndHeadersTests(Base):
+    def test_home_page_seo(self):
+        r = self.c.get("/")
+        html = r.get_data(as_text=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('<link rel="canonical" href="https://exemple.test/">', html)
+        self.assertIn('content="https://exemple.test/static/assets/logo.png"', html)
+        self.assertEqual(html.count("<h1"), 1)
+        self.assertIn('<html lang="fr">', html)
+        self.assertNotIn("{{", html)
+        self.assertIn("après 5 minutes d’inactivité", html)
+        self.assertNotIn("onclick=", html)
+        self.assertEqual(r.headers["Cache-Control"], "no-cache")
+        self.assertNotIn("noindex", r.headers.get("X-Robots-Tag", ""))
+
+    def test_home_is_conditional(self):
+        r = self.c.get("/")
+        r2 = self.c.get("/", headers={"If-None-Match": r.headers["ETag"]})
+        self.assertEqual(r2.status_code, 304)
+
+    def test_versioned_assets_are_cached_for_a_year(self):
+        html = self.c.get("/").get_data(as_text=True)
+        v = re.search(r"/static/css/app\.css\?v=([0-9a-f]{10})", html).group(1)
+        r = self.c.get(f"/static/css/app.css?v={v}")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("immutable", r.headers["Cache-Control"])
+        for js in re.findall(r'src="(/static/js/[^"]+)"', html):
+            self.assertEqual(self.c.get(js).status_code, 200, js)
+
+    def test_gzip_and_conditional_static(self):
+        r = self.c.get("/static/js/dashboard.js", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(r.headers.get("Content-Encoding"), "gzip")
+        self.assertIn("function dash", gzip.decompress(r.data).decode())
+        self.assertIn("Accept-Encoding", r.headers["Vary"])
+        r2 = self.c.get("/static/js/dashboard.js", headers={"Accept-Encoding": "gzip", "If-None-Match": r.headers["ETag"]})
+        self.assertEqual(r2.status_code, 304)
+        plain = self.c.get("/static/js/dashboard.js")
+        self.assertIsNone(plain.headers.get("Content-Encoding"))
+        home = self.c.get("/", headers={"Accept-Encoding": "gzip"})
+        self.assertIn("RGA 2026/2027", gzip.decompress(home.data).decode())
+
+    def test_robots_and_sitemap(self):
+        robots = self.c.get("/robots.txt").get_data(as_text=True)
+        self.assertIn("Disallow: /api/", robots)
+        self.assertIn("Sitemap: https://exemple.test/sitemap.xml", robots)
+        xml = self.c.get("/sitemap.xml").get_data(as_text=True)
+        self.assertIn("<loc>https://exemple.test/</loc>", xml)
+        self.assertRegex(xml, r"<lastmod>\d{4}-\d{2}-\d{2}</lastmod>")
+
+    def test_real_404_and_no_duplicate_page(self):
+        r = self.c.get("/n-importe-quoi")
+        self.assertEqual(r.status_code, 404)
+        self.assertIn("noindex", r.get_data(as_text=True))
+        self.assertEqual(self.c.get("/static/index.html").status_code, 404)
+        r = self.c.get("/index.html")
+        self.assertEqual((r.status_code, r.headers["Location"]), (301, "/"))
+        self.assertEqual(self.c.get("/api/n-importe/quoi/zz").get_json(), {"error": "Inconnu"})
+
+    def test_security_headers(self):
+        r = self.c.get("/")
+        csp = r.headers["Content-Security-Policy"]
+        self.assertIn("script-src 'self';", csp)         # plus de script en ligne
+        self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)
+        self.assertEqual(r.headers["X-Frame-Options"], "DENY")
+        self.assertEqual(r.headers["Cross-Origin-Opener-Policy"], "same-origin")
+        api = self.c.get("/api/data")
+        self.assertEqual(api.headers["Cache-Control"], "no-store")
+        self.assertEqual(api.headers["X-Robots-Tag"], "noindex, nofollow")
+
+    def test_healthz(self):
+        r = self.c.get("/healthz")
+        self.assertEqual((r.status_code, r.get_data(as_text=True)), (200, "ok"))
+
+
+class ProductionTests(unittest.TestCase):
+    def setUp(self):
+        mock.patch.object(clock, "now", lambda: 1_000_000.0).start()
+        self.addCleanup(mock.patch.stopall)
+        self.app = create_app(dict(ENV, RENDER="true", MONGO_URI="mongodb://x"), dotenv=False)
+        self.c = self.app.test_client()
+
+    def test_https_redirect_and_hsts(self):
+        r = self.c.get("/", headers={"X-Forwarded-Proto": "http"})
+        self.assertEqual(r.status_code, 301)
+        self.assertTrue(r.headers["Location"].startswith("https://"))
+        ok = self.c.get("/", headers={"X-Forwarded-Proto": "https"}, base_url="https://localhost")
+        self.assertIn("Strict-Transport-Security", ok.headers)
+        self.assertEqual(self.c.get("/healthz", headers={"X-Forwarded-Proto": "http"}).status_code, 200)
+
+    def test_cookie_is_host_prefixed_and_secure(self):
+        with mock.patch("time.sleep"):
+            r = self.c.post("/api/login", json={"login": "admin", "password": ENV["APP_PASSWORD"]},
+                            headers={"X-Forwarded-Proto": "https"}, base_url="https://localhost")
+        cookie = r.headers["Set-Cookie"]
+        self.assertTrue(cookie.startswith("__Host-rga="), cookie)
+        for flag in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"):
+            self.assertIn(flag, cookie)
+        self.assertNotIn("Domain", cookie)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_production_refuses_weak_config(self):
+        with self.assertRaises(RuntimeError):
+            Settings({"RENDER": "true", "APP_PASSWORD": "court", "SECRET_KEY": "k" * 40, "MONGO_URI": "x"}, dotenv=False)
+        with self.assertRaises(RuntimeError):
+            Settings({"RENDER": "true", "APP_PASSWORD": "x" * 12, "SECRET_KEY": "court", "MONGO_URI": "x"}, dotenv=False)
+        with self.assertRaises(RuntimeError):
+            Settings({"RENDER": "true", "APP_PASSWORD": "x" * 12, "SECRET_KEY": "k" * 40}, dotenv=False)
+
+    def test_dev_defaults(self):
+        s = Settings({}, dotenv=False)
+        self.assertFalse(s.production)
+        self.assertEqual((s.idle_seconds, s.mongo_uri), (300, "mongodb://localhost:27017"))
+
+    def test_dotenv_inline_comments_are_not_values(self):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, ".env")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write('APP_PASSWORD=             # commentaire\nSECRET_KEY="a b#c"  # x\nMONGO_DB=rga2\n')
+            v = read_dotenv(p)
+        self.assertEqual(v["APP_PASSWORD"], "")
+        self.assertEqual(v["SECRET_KEY"], "a b#c")
+        self.assertEqual(v["MONGO_DB"], "rga2")
+
+
+if __name__ == "__main__":
+    unittest.main()

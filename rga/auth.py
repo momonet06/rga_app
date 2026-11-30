@@ -1,0 +1,87 @@
+"""Authentification : sessions, décorateurs, expiration par inactivité."""
+import hashlib
+import hmac
+from functools import wraps
+
+from flask import current_app, g, jsonify, session
+
+from . import clock
+from .ctx import cfg, db
+
+
+def get_user(code):
+    return db.users.find_one({"code": code})
+
+
+def set_user_hash(code, h):
+    db.users.update_one({"code": code}, {"$set": {"hash": h}}, upsert=True)
+
+
+def fingerprint(pw_hash):
+    """Empreinte non réversible du hash du mot de passe, stockée dans la session.
+
+    Si le mot de passe change (ou le compte est désactivé), l'empreinte ne correspond plus : session invalidée.
+    (Le cookie Flask est signé mais lisible : on n'y met jamais un morceau du hash lui-même.)
+    """
+    key = current_app.secret_key
+    key = key.encode() if isinstance(key, str) else key
+    return hmac.new(key, pw_hash.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def begin_session(role, name, sup=None, pw_hash=None):
+    now = clock.now()
+    session.clear()
+    session.permanent = True
+    session.update(ok=True, role=role, name=name, sup=sup, pv=fingerprint(pw_hash) if pw_hash else None,
+                   t0=now, last=now)
+
+
+def idle_left():
+    """Secondes avant expiration par inactivité (0 si pas de session)."""
+    if not session.get("ok"):
+        return 0
+    return max(0, int(cfg.idle_seconds - (clock.now() - session.get("last", 0))))
+
+
+def session_payload():
+    ok = bool(session.get("ok"))
+    out = dict(ok=ok, role=session.get("role"), name=session.get("name"),
+               idle_max=cfg.idle_seconds, idle_ttl=idle_left(), expired=bool(g.get("expired")))
+    if ok and session.get("role") == "admin":
+        out["contact"] = {"name": cfg.owner_name, "phone": cfg.owner_phone}   # visible seulement une fois connecté
+    return out
+
+
+def unauthorized():
+    expired = bool(g.get("expired"))
+    msg = "Session expirée après inactivité" if expired else "Non authentifié"
+    return jsonify(error=msg, expired=expired), 401
+
+
+def auth(f):
+    @wraps(f)
+    def w(*a, **k):
+        if not session.get("ok"):
+            return unauthorized()
+        if session.get("role") == "superviseur":
+            u = get_user(session.get("sup"))
+            if not u or session.get("pv") != fingerprint(u["hash"]):
+                session.clear()   # compte désactivé ou mot de passe changé/réinitialisé : session invalidée
+                return unauthorized()
+        return f(*a, **k)
+    return w
+
+
+def admin(f):
+    @auth
+    @wraps(f)
+    def w(*a, **k):
+        if session.get("role") != "admin":
+            return jsonify(error="Réservé à l’administrateur"), 403
+        return f(*a, **k)
+    return w
+
+
+def mine():
+    """Nom du superviseur connecté (None pour l'administrateur)."""
+    return session["name"] if session.get("role") == "superviseur" else None

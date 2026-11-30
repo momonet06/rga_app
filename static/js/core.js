@@ -1,0 +1,31 @@
+"use strict";
+/* Noyau : utilitaires, état partagé, appels API, fin de session. */
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),$=s=>document.querySelector(s),fmt=n=>(+n||0).toLocaleString("fr-FR"),pc=(a,b)=>b?Math.min(100,a/b*100):0;
+let D,M,CH={},V="dash",ROLE,ME={};
+const dlg=$("#dlg");
+let IDLE_S=300;   // durée d'inactivité autorisée (secondes), fournie par le serveur à la connexion
+const dur=s=>s%60?`${s} secondes`:`${s/60} minute${s>60?"s":""}`;
+const msgExpired=()=>`Votre session a expiré après ${dur(IDLE_S)} d’inactivité. Veuillez vous reconnecter.`;
+const MSG_INVALID="Votre session n’est plus valide. Veuillez vous reconnecter.";
+
+async function api(u,o={}){
+ const r=await fetch(u,{credentials:"same-origin",headers:{"Content-Type":"application/json"},...o});
+ const j=await r.json().catch(()=>({}));
+ if(r.status===401&&u!="/api/login"){endSession(j.expired?"expired":"invalid");throw new Error(j.expired?msgExpired():MSG_INVALID)}
+ if(!r.ok)throw new Error(j.error||"Erreur");
+ return j}
+
+function show(ok){$("#login").hidden=ok;$("#app").hidden=!ok}
+
+/* Ferme la session côté navigateur : efface toutes les données affichées puis revient à l'écran de connexion. */
+function endSession(reason,silent){
+ Idle.stop();
+ document.querySelectorAll("dialog[open]").forEach(d=>d.close());
+ Object.values(CH).forEach(c=>c&&c.destroy());CH={};D=M=null;ME={};
+ ["kpis","tdel","tzda","fd"].forEach(i=>$("#"+i).innerHTML="");
+ ["suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).innerHTML="");
+ $("#err").textContent="";
+ show(false);
+ $("#lerr").textContent=reason==="expired"?msgExpired():reason==="invalid"?MSG_INVALID:"";
+ if(!silent){try{localStorage.setItem("rga:logout",(reason||"logout")+":"+Date.now())}catch(e){}}
+}
