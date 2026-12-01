@@ -33,8 +33,8 @@ function dash(){
  const ZD=D.ref.zda_par_deleg,totC=` / ${ZD?D.ref.delegations.filter(d=>!fd||d.nom==fd).reduce((a,d)=>a+(ZD[d.code]||0),0):zs.length}`;
  /* Indicateur = [libellé, texte final, valeur numérique, décimales, suffixe]. Le texte final fait foi ; les 3 derniers champs
     (facultatifs) ne servent qu'au compteur animé de fx.js, qui rétablit toujours le texte exact à la fin. */
- const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %",pc(real,prev),1," %"],["Entretiens réalisés",fmt(real),real],["Exploitations prévues",fmt(prev),prev],["Reste à réaliser",fmt(rest),rest],
-  ["ZDA couvertes",cov+totC,cov,0,totC],["ZDA affectées",affN+totC,affN,0,totC],["Enquêteurs actifs",inter.size,inter.size],
+ const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %",pc(real,prev),1," %"],["Entretiens réalisés",fmt(real),real],["Entretiens prévues",fmt(prev),prev],["Reste à réaliser",fmt(rest),rest],
+  ["ZDA touchées",cov+totC,cov,0,totC],["ZDA affectées",affN+totC,affN,0,totC],["Enquêteurs actifs",inter.size,inter.size],
   ["Moyenne / jour",avg.toFixed(1),avg,1],["Jours restants (estim.)",avg?Math.ceil(rest/avg):"—",avg?Math.ceil(rest/avg):null],["Dernière saisie",days.length?days[days.length-1].split("-").reverse().join("/"):"—"]];
  $("#kpis").innerHTML=K.map(k=>`<div class="card kpi"><span>${k[0]}</span><b${k[2]!=null?` data-v="${k[2]}" data-d="${k[3]||0}" data-s="${esc(k[4]||"")}" data-t="${esc(k[1])}"`:""}>${k[1]}</b></div>`).join("");
  FX.count($("#kpis"));
