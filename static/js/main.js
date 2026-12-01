@@ -22,7 +22,7 @@ function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.d
  r.sectors.forEach(s=>M.sc[s.code]={...s,dnom:M.dn[s.deleg]});
  r.zda.forEach(z=>{const s=M.sc[z.sect]||{};M.zd[z.code]={...z,snom:s.nom,dnom:s.dnom}});
  $("#fd").innerHTML="<option value=''>Toutes</option>"+r.delegations.map(d=>`<option>${esc(d.nom)}</option>`).join("")}
-function go(v){const p=V;V=v;
+function go(v){const p=V;V=v;if(v!="dash")stopPresence();
  document.querySelectorAll("nav button").forEach(x=>{const a=x.dataset.v==v;x.classList.toggle("on",a);a?x.setAttribute("aria-current","page"):x.removeAttribute("aria-current")});
  ["dash","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
  FX.tab();if(p!=v){FX.arm();FX.view($("#v-"+v),p,v)}render()}
@@ -50,7 +50,7 @@ syncTheme();
 function render(){
  if(!D)return;
  const R=()=>FX.reveal($("#v-"+V));
- if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){dash();R()}}).catch(()=>{$("#err").textContent="Impossible de charger les graphiques."});return}
+ if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){dash();R();if(ROLE=="admin"&&!presT)startPresence()}}).catch(()=>{$("#err").textContent="Impossible de charger les graphiques."});return}
  if(V=="comptes"){comptes().then(R);return}
  V=="profil"?profil():grid(V);R()}
 

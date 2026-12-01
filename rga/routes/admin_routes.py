@@ -7,7 +7,8 @@ from pymongo import ASCENDING
 from werkzeug.security import generate_password_hash
 
 from ..auth import admin, set_user_hash
-from ..ctx import db
+from ..ctx import cfg, db
+from .. import clock
 from ..http import body
 from ..validation import SHEETS
 from .data_routes import read_ref
@@ -21,6 +22,24 @@ def users_list():
     actifs = {u["code"] for u in db.users.find({}, {"code": 1})}
     return jsonify([{"code": s["code"], "nom": s["nom"], "actif": s["code"] in actifs}
                     for s in db.supervisors.find().sort("_id", ASCENDING)])
+
+
+@bp.get("/api/presence")
+@admin
+def presence():
+    """Superviseurs ayant un compte : en ligne ou non, dernière connexion et dernier accès (secondes epoch)."""
+    now = clock.now()
+    comptes = {u["code"]: u for u in db.users.find({})}
+    rows = []
+    for s in db.supervisors.find().sort("_id", ASCENDING):
+        u = comptes.get(s["code"])
+        if not u:
+            continue
+        seen = u.get("last_seen")
+        rows.append({"code": s["code"], "nom": s["nom"], "last_login": u.get("last_login"), "last_seen": seen,
+                     "en_ligne": bool(u.get("online") and seen and now - seen <= cfg.idle_seconds)})
+    rows.sort(key=lambda r: (not r["en_ligne"], -(r["last_seen"] or 0), r["nom"]))
+    return jsonify(now=now, superviseurs=rows)
 
 
 @bp.post("/api/users/<code>/password")

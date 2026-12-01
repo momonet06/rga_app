@@ -7,7 +7,7 @@ from flask import g, jsonify, redirect, request, session
 from . import clock
 
 UNSAFE = {"POST", "PUT", "DELETE", "PATCH"}
-NO_REFRESH = {"/api/session"}   # lecture seule : ne prolonge pas la session
+NO_REFRESH = {"/api/session", "/api/presence"}   # lecture seule : ne prolonge pas la session
 NO_REDIRECT = {"/healthz"}
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "

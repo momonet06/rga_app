@@ -17,6 +17,24 @@ def set_user_hash(code, h):
     db.users.update_one({"code": code}, {"$set": {"hash": h}}, upsert=True)
 
 
+PRESENCE_EVERY = 30   # secondes : écriture de « dernier accès » au plus une fois par 30 s et par superviseur
+
+
+def mark_presence(code, login=False, online=True):
+    """Enregistre le dernier accès d'un superviseur (`last_seen`), sa dernière connexion (`last_login`) et son état."""
+    now = clock.now()
+    fields = {"last_seen": now, "online": online}
+    if login:
+        fields["last_login"] = now
+    db.users.update_one({"code": code}, {"$set": fields})
+
+
+def touch(u):
+    """Rafraîchit le dernier accès à chaque requête authentifiée, sans écrire en base plus d'une fois par PRESENCE_EVERY."""
+    if not u.get("online") or clock.now() - u.get("last_seen", 0) >= PRESENCE_EVERY:
+        mark_presence(u["code"])
+
+
 def fingerprint(pw_hash):
     """Empreinte non réversible du hash du mot de passe, stockée dans la session.
 
@@ -68,6 +86,7 @@ def auth(f):
             if not u or session.get("pv") != fingerprint(u["hash"]):
                 session.clear()   # compte désactivé ou mot de passe changé/réinitialisé : session invalidée
                 return unauthorized()
+            touch(u)
         return f(*a, **k)
     return w
 

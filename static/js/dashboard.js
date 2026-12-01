@@ -52,3 +52,22 @@ function dash(){
  const q=$("#zq").value.toLowerCase(),sf=$("#zs").value;
  $("#tzda").innerHTML="<tr><th>ZDA<th>Secteur<th>Délégation<th class=n>Prévu<th class=n>Réalisé<th>Avancement<th>Statut"+zs.filter(z=>(!sf||st(z)==sf)&&(!q||`${z.code} ${z.snom}`.toLowerCase().includes(q)))
   .slice(0,300).map(z=>{const r=byZ[z.code]||0,s=st(z);return`<tr><td>${esc(z.code)}<td>${esc(z.snom)}<td>${esc(z.dnom)}<td class=n>${esc(z.expl)}<td class=n>${r}<td><div class=bar><i style="width:${pc(r,z.expl)}%"></i></div><td><span class="tag ${s=="Terminée"?"t1":s=="En cours"?"t2":""}">${s}</span>`}).join("")}
+
+/* Card « Superviseurs connectés » (administrateur). Les durées sont calculées avec l'heure du serveur (pas de décalage d'horloge).
+   Le sondage (30 s) n'est pas une activité : /api/presence ne prolonge pas la session. */
+let presT;
+function ago(s){
+ if(s<60)return"à l’instant";
+ const m=Math.floor(s/60);if(m<60)return`il y a ${m} min`;
+ const h=Math.floor(m/60);if(h<24)return`il y a ${h} h`;
+ const d=Math.floor(h/24);return`il y a ${d} j`}
+const stamp=t=>new Date(t*1000).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+async function presence(){
+ const el=$("#cpres");if(!el||ROLE!="admin")return;
+ try{
+  const j=await api("/api/presence"),L=j.superviseurs,on=L.filter(x=>x.en_ligne).length;
+  el.innerHTML=`<h3>Superviseurs connectés <span class="tag ${on?"t1":""}">${on} / ${L.length}</span></h3>`+(L.length?`<div class="tw"><table><tr><th>Superviseur<th>État<th>Dernier accès<th>Dernière connexion</tr>`+
+   L.map(x=>`<tr><td>${esc(x.nom)} <small style="color:var(--mu)">${esc(x.code)}</small><td><span class="tag ${x.en_ligne?"t1":""}">${x.en_ligne?"● En ligne":"Hors ligne"}</span><td>${x.last_seen?`${ago(Math.max(0,j.now-x.last_seen))} <small style="color:var(--mu)">(${stamp(x.last_seen)})</small>`:"Jamais connecté"}<td>${x.last_login?stamp(x.last_login):"—"}`).join("")+`</table></div>`:`<p style="color:var(--mu)">Aucun compte superviseur actif.</p>`)}
+ catch(e){/* 401 : api() ferme déjà la session ; autre erreur : on garde l'affichage précédent */}}
+function startPresence(){stopPresence();presence();presT=setInterval(()=>{if(D&&V=="dash"&&!document.hidden)presence()},30000)}
+function stopPresence(){clearInterval(presT);presT=null}

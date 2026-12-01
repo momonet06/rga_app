@@ -250,6 +250,83 @@ class AdminTests(Base):
         self.assertEqual({u["code"] for u in users}, {"S01", "S02"})
 
 
+class PresenceTests(Base):
+    def rows(self):
+        j = self.c.get("/api/presence").get_json()
+        return {r["code"]: r for r in j["superviseurs"]}
+
+    def test_requires_admin(self):
+        self.assertEqual(self.c.get("/api/presence").status_code, 401)
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        self.assertEqual(sup.get("/api/presence").status_code, 403)
+
+    def test_never_connected_supervisors_are_offline(self):
+        self.login()
+        r = self.rows()
+        self.assertEqual(set(r), {"S01", "S02"})
+        self.assertFalse(r["S01"]["en_ligne"])
+        self.assertIsNone(r["S01"]["last_seen"])
+
+    def test_login_marks_online_with_last_access(self):
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        self.login()
+        r = self.rows()
+        self.assertTrue(r["S01"]["en_ligne"])
+        self.assertEqual((r["S01"]["last_login"], r["S01"]["last_seen"]), (self.t, self.t))
+        self.assertFalse(r["S02"]["en_ligne"])
+        self.assertEqual(self.c.get("/api/presence").get_json()["superviseurs"][0]["code"], "S01")   # en ligne d'abord
+
+    def test_activity_updates_last_access_but_is_throttled(self):
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        self.login()
+        t0 = self.t
+        self.t += 10
+        sup.get("/api/data")
+        self.assertEqual(self.rows()["S01"]["last_seen"], t0)         # < 30 s : pas de nouvelle écriture
+        self.t += 30
+        sup.get("/api/data")
+        self.assertEqual(self.rows()["S01"]["last_seen"], self.t)
+
+    def test_offline_after_idle_timeout(self):
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        self.login()
+        seen = self.t
+        self.t += 301
+        self.login()   # nouvelle session admin (l'ancienne a expiré)
+        r = self.rows()["S01"]
+        self.assertFalse(r["en_ligne"])
+        self.assertEqual(r["last_seen"], seen)   # le dernier accès est conservé
+
+    def test_logout_is_offline_immediately(self):
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        sup.post("/api/logout", headers=JSON)
+        self.login()
+        r = self.rows()["S01"]
+        self.assertFalse(r["en_ligne"])
+        self.assertIsNotNone(r["last_seen"])
+
+    def test_polling_does_not_extend_admin_session(self):
+        self.login()
+        self.t += 200
+        self.assertEqual(self.c.get("/api/presence").status_code, 200)
+        self.t += 150   # 350 s depuis la dernière vraie activité
+        self.assertEqual(self.c.get("/api/presence").status_code, 401)
+
+    def test_disabled_account_is_not_listed(self):
+        self.login()
+        self.c.delete("/api/users/S02", headers=JSON)
+        self.assertEqual(set(self.rows()), {"S01"})
+
+    def test_dashboard_card_markup_is_admin_only(self):
+        html = self.c.get("/").get_data(as_text=True)
+        self.assertRegex(html, r'<div class="card adm" id="cpres"')
+
+
 class SeoAndHeadersTests(Base):
     def test_home_page_seo(self):
         r = self.c.get("/")

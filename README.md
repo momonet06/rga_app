@@ -72,6 +72,13 @@ Règle appliquée **des deux côtés** :
   « Rester connecté » ; à l'échéance, déconnexion, effacement des données affichées et message sur l'écran de connexion.
   L'activité et la déconnexion sont partagées entre onglets.
 
+## Card « Superviseurs connectés » (tableau de bord administrateur)
+
+Visible uniquement pour l'administrateur. Pour chaque superviseur ayant un compte : état (en ligne / hors ligne), dernier accès et dernière connexion.
+Les dates sont stockées dans la collection `users` (`last_login`, `last_seen`, `online`, en secondes epoch). `last_seen` est rafraîchi à chaque requête
+authentifiée du superviseur (écriture au plus toutes les 30 s). Un superviseur est « en ligne » s'il n'a pas cliqué sur Déconnexion et si son dernier accès
+date de moins de `SESSION_IDLE_SECONDS`. Endpoint : `GET /api/presence` (admin). La card se rafraîchit toutes les 30 s ; ce sondage ne prolonge pas la session admin.
+
 ## SEO – à faire après le déploiement
 
 1. Renseigner `PUBLIC_URL` (ou votre domaine personnalisé) puis redéployer.

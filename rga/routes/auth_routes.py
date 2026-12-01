@@ -4,7 +4,7 @@ import time
 from flask import Blueprint, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from ..auth import auth, begin_session, fingerprint, get_user, session_payload, set_user_hash
+from ..auth import auth, begin_session, fingerprint, get_user, mark_presence, session_payload, set_user_hash
 from ..ctx import admin_hash, cfg, db, throttle
 from ..db import CI
 from ..http import body
@@ -42,6 +42,8 @@ def login():
     if ok:
         throttle.reset(ip)
         begin_session(role, name, sup, pw_hash)
+        if sup:
+            mark_presence(sup, login=True)
         return jsonify(session_payload())
     throttle.fail(ip)
     time.sleep(1)   # ralentit le brute-force
@@ -50,6 +52,8 @@ def login():
 
 @bp.post("/api/logout")
 def logout():
+    if session.get("ok") and session.get("role") == "superviseur":
+        mark_presence(session.get("sup"), online=False)   # déconnexion volontaire : hors ligne immédiatement
     session.clear()
     return jsonify(ok=True)
 
