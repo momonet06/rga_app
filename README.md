@@ -79,6 +79,14 @@ Les dates sont stockées dans la collection `users` (`last_login`, `last_seen`, 
 authentifiée du superviseur (écriture au plus toutes les 30 s). Un superviseur est « en ligne » s'il n'a pas cliqué sur Déconnexion et si son dernier accès
 date de moins de `SESSION_IDLE_SECONDS`. Endpoint : `GET /api/presence` (admin). La card se rafraîchit toutes les 30 s ; ce sondage ne prolonge pas la session admin.
 
+## Saisie multiple du suivi journalier
+
+« + Ajouter » (vue *Suivi journalier*) ouvre un formulaire à lignes multiples : on choisit la date, la délégation et la ZDA, puis une ligne par enquêteur
+(enquêteur + nombre d'entretiens). Le bouton « + Ajouter un enquêteur » ajoute une ligne (un enquêteur ne peut être choisi qu'une fois), « ✕ » la retire, et le total
+est affiché. Un enregistrement est créé par enquêteur. Côté serveur : `POST /api/suivi/multi` (`{date_jour, Delegation, ZDA, lignes:[{Interviewer, nbre_Entretien}]}`,
+50 lignes maximum), mêmes règles qu'une saisie simple, **tout ou rien** (rien n'est écrit si une seule ligne est invalide). La modification d'une ligne existante reste
+un formulaire simple.
+
 ## SEO – à faire après le déploiement
 
 1. Renseigner `PUBLIC_URL` (ou votre domaine personnalisé) puis redéployer.

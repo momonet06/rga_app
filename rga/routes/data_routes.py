@@ -12,6 +12,8 @@ from ..ctx import db
 from ..http import body
 from ..validation import SHEETS, check_suivi, clean, to_doc
 
+MAX_MULTI = 50   # enquêteurs maximum par saisie groupée
+
 bp = Blueprint("data", __name__)
 
 
@@ -79,6 +81,36 @@ def data():
         ref["supervisors"] = [x for x in ref["supervisors"] if x["code"] == code]
         ref["interviewers"] = [x for x in ref["interviewers"] if x["code_s"] == code]
     return jsonify(ref=ref, suivi=suivi, affectation=aff)
+
+
+@bp.post("/api/suivi/multi")
+@auth
+def add_multi():
+    """Saisie groupée : une date + une ZDA, puis le nombre d'entretiens de plusieurs enquêteurs.
+
+    Tout ou rien : chaque ligne est entièrement validée (mêmes règles qu'une saisie simple) avant la moindre écriture.
+    """
+    d = body()
+    lignes = d.get("lignes")
+    if not isinstance(lignes, list) or not 1 <= len(lignes) <= MAX_MULTI:
+        raise ValueError(f"Saisissez entre 1 et {MAX_MULTI} enquêteurs")
+    guard("suivi")
+    docs, vus = [], set()
+    for k, l in enumerate(lignes, 1):
+        if not isinstance(l, dict):
+            raise ValueError(f"Ligne {k} : champs invalides ou manquants")
+        try:
+            vals = clean("suivi", {"date_jour": d.get("date_jour"), "Delegation": d.get("Delegation"), "ZDA": d.get("ZDA"),
+                                   "Interviewer": l.get("Interviewer"), "nbre_Entretien": l.get("nbre_Entretien")})
+            check_suivi(vals, mine())
+        except ValueError as e:
+            raise ValueError(f"Ligne {k} : {e}")
+        if vals[3].lower() in vus:
+            raise ValueError(f"Ligne {k} : enquêteur en double ({vals[3]})")
+        vus.add(vals[3].lower())
+        docs.append(to_doc("suivi", vals))
+    db.suivi.insert_many(docs)
+    return jsonify(ok=True, n=len(docs))
 
 
 @bp.post("/api/<name>")

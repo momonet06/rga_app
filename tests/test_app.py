@@ -206,6 +206,42 @@ class RightsTests(Base):
         self.assertEqual(self.sup.post("/api/suivi", json=self.row(zda=102)).status_code, 400)
         self.assertEqual(self.sup.post("/api/suivi", json=self.row(who="Enq2")).status_code, 400)
 
+    def multi(self, lignes, zda=101):
+        return {"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": zda, "lignes": lignes}
+
+    def test_multi_entry_adds_one_row_per_interviewer(self):
+        self.db.interviewers.insert_one({"code_s": "S01", "code": "E3", "nom": "Enq3"})
+        r = self.sup.post("/api/suivi/multi", json=self.multi([
+            {"Interviewer": "Enq1", "nbre_Entretien": 4}, {"Interviewer": "Enq3", "nbre_Entretien": 7}]))
+        self.assertEqual((r.status_code, r.get_json()["n"]), (200, 2))
+        rows = self.sup.get("/api/data").get_json()["suivi"]
+        self.assertEqual(sorted((x["Interviewer"], x["nbre_Entretien"], x["ZDA"], x["date_jour"]) for x in rows),
+                         [("Enq1", 4, 101, "2026-11-02"), ("Enq3", 7, 101, "2026-11-02")])
+
+    def test_multi_entry_is_all_or_nothing(self):
+        r = self.sup.post("/api/suivi/multi", json=self.multi([
+            {"Interviewer": "Enq1", "nbre_Entretien": 4}, {"Interviewer": "Enq2", "nbre_Entretien": 1}]))   # Enq2 = autre superviseur
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Ligne 2", r.get_json()["error"])
+        self.assertEqual(self.db.suivi.count_documents({}), 0)
+
+    def test_multi_entry_rejects_duplicates_empty_and_foreign_zda(self):
+        dup = [{"Interviewer": "Enq1", "nbre_Entretien": 1}, {"Interviewer": "enq1", "nbre_Entretien": 2}]
+        self.assertEqual(self.sup.post("/api/suivi/multi", json=self.multi(dup)).status_code, 400)
+        self.assertEqual(self.sup.post("/api/suivi/multi", json=self.multi([])).status_code, 400)
+        self.assertEqual(self.sup.post("/api/suivi/multi", json={"date_jour": "2026-11-02"}).status_code, 400)
+        self.assertEqual(self.sup.post("/api/suivi/multi", json=self.multi([{"Interviewer": "Enq1", "nbre_Entretien": -1}])).status_code, 400)
+        self.assertEqual(self.sup.post("/api/suivi/multi", json=self.multi([{"Interviewer": "Enq1", "nbre_Entretien": 1}], zda=102)).status_code, 400)
+        self.assertEqual(self.sup.post("/api/suivi/multi", json=self.multi(["x"])).status_code, 400)
+        self.assertEqual(self.db.suivi.count_documents({}), 0)
+
+    def test_multi_entry_requires_login_and_admin_can_use_it(self):
+        self.assertEqual(self.app.test_client().post("/api/suivi/multi", json=self.multi([])).status_code, 401)
+        adm = self.app.test_client()
+        self.login(adm)
+        r = adm.post("/api/suivi/multi", json=self.multi([{"Interviewer": "Enq2", "nbre_Entretien": 3}], zda=102))
+        self.assertEqual(r.status_code, 200)
+
     def test_cannot_touch_foreign_row_or_affectation(self):
         adm = self.app.test_client()
         self.login(adm)

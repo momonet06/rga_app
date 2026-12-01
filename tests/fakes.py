@@ -82,6 +82,10 @@ class Collection:
         self.docs.append(doc)
         return types.SimpleNamespace(inserted_id=doc["_id"])
 
+    def insert_many(self, docs):
+        ids = [self.insert_one(d).inserted_id for d in docs]
+        return types.SimpleNamespace(inserted_ids=ids)
+
     def update_one(self, flt, update, upsert=False):
         r = self._find(flt)
         if r:

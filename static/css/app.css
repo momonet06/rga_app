@@ -195,3 +195,12 @@ dialog form{display:grid;gap:12px}
 #idle h3{color:var(--rd)}
 .idle-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
 
+
+/* Saisie multiple (suivi journalier) : une ligne par enquêteur */
+.lines{display:grid;gap:8px}
+.ln{display:grid;grid-template-columns:minmax(0,1fr) 96px auto;gap:8px;align-items:center}
+.ln:not(:has(button)){grid-template-columns:minmax(0,1fr) 96px}
+.lh{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;font-weight:600;color:var(--mu);margin-bottom:6px}
+.lh i{color:var(--ac);font-weight:700;font-style:normal}
+.lt{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
+.lt b{font-variant-numeric:tabular-nums}
