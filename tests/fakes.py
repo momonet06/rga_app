@@ -56,6 +56,9 @@ class Collection:
             if isinstance(v, dict) and "$in" in v:
                 if dv not in v["$in"]:
                     return False
+            elif isinstance(v, dict) and "$ne" in v:
+                if dv == v["$ne"]:
+                    return False
             elif ci and isinstance(v, str) and isinstance(dv, str):
                 if dv.lower() != v.lower():
                     return False
@@ -77,9 +80,8 @@ class Collection:
         return Cursor([dict(d) for d in self._find(flt)])
 
     def insert_one(self, doc):
-        doc = dict(doc)
-        doc.setdefault("_id", ObjectId())
-        self.docs.append(doc)
+        doc.setdefault("_id", ObjectId())   # comme pymongo : l'_id est ajouté au document fourni
+        self.docs.append(dict(doc))
         return types.SimpleNamespace(inserted_id=doc["_id"])
 
     def insert_many(self, docs):
@@ -102,8 +104,12 @@ class Collection:
         if r:
             self.docs.remove(r[0])
 
-    def count_documents(self, flt, limit=0):
-        n = len(self._find(flt))
+    def delete_many(self, flt):
+        for d in self._find(flt):
+            self.docs.remove(d)
+
+    def count_documents(self, flt, limit=0, collation=None):
+        n = len(self._find(flt, ci=collation is not None))
         return min(n, limit) if limit else n
 
     def distinct(self, key, flt=None):
@@ -138,6 +144,8 @@ def install():
     col.Collation = lambda **k: k
     err = types.ModuleType("pymongo.errors")
     err.PyMongoError = type("PyMongoError", (Exception,), {})
+    err.DuplicateKeyError = type("DuplicateKeyError", (err.PyMongoError,), {})
+    err.BulkWriteError = type("BulkWriteError", (err.PyMongoError,), {"__init__": lambda self, results: setattr(self, "details", results)})
     bs = types.ModuleType("bson")
     bs.ObjectId = ObjectId
     bse = types.ModuleType("bson.errors")

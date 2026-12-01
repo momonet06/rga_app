@@ -2,6 +2,9 @@
 import datetime as dt
 
 from .ctx import db
+from .db import CI
+
+DUP_MSG = "Une saisie existe déjà pour {} à cette date et pour cette ZDA"
 
 SHEETS = {   # nom de collection -> colonnes (même ordre que l'ancien Excel)
     "suivi": dict(cols=["date_jour", "Delegation", "ZDA", "Interviewer", "nbre_Entretien"]),
@@ -45,6 +48,19 @@ def check_suivi(v, only=None):
     codes = [x["code"] for x in db.supervisors.find({"nom": {"$in": list(sups)}}, {"code": 1})]
     if not db.interviewers.count_documents({"code_s": {"$in": codes}, "nom": v[3]}, limit=1):
         raise ValueError("Cet enquêteur n’appartient pas au superviseur affecté à cette ZDA")
+
+
+def check_unique_suivi(v, exclude=None):
+    """Une seule saisie par enquêteur, par date et par ZDA (nom comparé sans tenir compte de la casse).
+
+    `exclude` : _id de la ligne en cours de modification, à ne pas compter comme doublon d'elle-même.
+    """
+    d = v[0]
+    flt = {"date_jour": dt.datetime(d.year, d.month, d.day), "ZDA": v[2], "Interviewer": v[3]}
+    if exclude is not None:
+        flt["_id"] = {"$ne": exclude}
+    if db.suivi.count_documents(flt, limit=1, collation=CI):
+        raise ValueError(DUP_MSG.format(v[3]))
 
 
 def to_doc(name, vals):

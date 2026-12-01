@@ -1,7 +1,11 @@
 """Connexion MongoDB et index."""
-from pymongo import MongoClient
+import logging
+
+from pymongo import ASCENDING, MongoClient
 from pymongo.collation import Collation
 from pymongo.errors import PyMongoError
+
+log = logging.getLogger(__name__)
 
 CI = Collation(locale="en", strength=2)   # comparaison insensible à la casse
 
@@ -13,6 +17,14 @@ def ensure_indexes(db):
     db.affectation.create_index("ZDA")
     db.affectation.create_index("Supervisor")
     db.interviewers.create_index("code_s")
+    # Filet de sécurité contre les doublons (saisies simultanées) : une seule ligne par date + ZDA + enquêteur.
+    # Séparé des autres index : s'il existe déjà des doublons en base, il ne peut pas être créé ; la vérification
+    # applicative (validation.check_unique_suivi) continue alors de s'appliquer et un avertissement est journalisé.
+    try:
+        db.suivi.create_index([("date_jour", ASCENDING), ("ZDA", ASCENDING), ("Interviewer", ASCENDING)],
+                              unique=True, collation=CI, name="uniq_suivi_date_zda_enqueteur")
+    except PyMongoError as e:
+        log.warning("Index d'unicite du suivi non cree (doublons existants ?) : %s", e)
 
 
 def init_db(app, settings):

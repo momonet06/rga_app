@@ -3,6 +3,7 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, abort, jsonify, session
 from pymongo import ASCENDING
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 import datetime as dt
 from collections import Counter
@@ -10,7 +11,7 @@ from collections import Counter
 from ..auth import auth, mine
 from ..ctx import db
 from ..http import body
-from ..validation import SHEETS, check_suivi, clean, to_doc
+from ..validation import DUP_MSG, SHEETS, check_suivi, check_unique_suivi, clean, to_doc
 
 MAX_MULTI = 50   # enquêteurs maximum par saisie groupée
 
@@ -103,13 +104,24 @@ def add_multi():
             vals = clean("suivi", {"date_jour": d.get("date_jour"), "Delegation": d.get("Delegation"), "ZDA": d.get("ZDA"),
                                    "Interviewer": l.get("Interviewer"), "nbre_Entretien": l.get("nbre_Entretien")})
             check_suivi(vals, mine())
+            check_unique_suivi(vals)   # une seule saisie par enquêteur, date et ZDA
         except ValueError as e:
             raise ValueError(f"Ligne {k} : {e}")
         if vals[3].lower() in vus:
             raise ValueError(f"Ligne {k} : enquêteur en double ({vals[3]})")
         vus.add(vals[3].lower())
         docs.append(to_doc("suivi", vals))
-    db.suivi.insert_many(docs)
+    try:
+        db.suivi.insert_many(docs)
+    except BulkWriteError as e:
+        # Saisie concurrente : un doublon est apparu entre la vérification et l'écriture (index unique).
+        # On retire ce qui a déjà été écrit pour rester « tout ou rien ».
+        faites = [d["_id"] for d in docs[:e.details.get("nInserted", 0)]]
+        if faites:
+            db.suivi.delete_many({"_id": {"$in": faites}})
+        if any(w.get("code") == 11000 for w in e.details.get("writeErrors", [])):
+            raise ValueError("Une saisie existe déjà pour l’un de ces enquêteurs à cette date et pour cette ZDA")
+        raise
     return jsonify(ok=True, n=len(docs))
 
 
@@ -122,7 +134,11 @@ def add(name):
     vals = clean(name, body())
     if name == "suivi":
         check_suivi(vals, mine())
-    res = db[name].insert_one(to_doc(name, vals))
+        check_unique_suivi(vals)
+    try:
+        res = db[name].insert_one(to_doc(name, vals))
+    except DuplicateKeyError:   # saisie concurrente (index unique du suivi)
+        raise ValueError(DUP_MSG.format(vals[3]))
     return jsonify(ok=True, id=str(res.inserted_id))
 
 
@@ -136,7 +152,12 @@ def edit(name, rid):
     vals = clean(name, body())
     if name == "suivi":
         check_suivi(vals, mine())
-    if not db[name].update_one({"_id": oid}, {"$set": to_doc(name, vals)}).matched_count:
+        check_unique_suivi(vals, exclude=oid)   # la ligne modifiée ne compte pas comme doublon d'elle-même
+    try:
+        matched = db[name].update_one({"_id": oid}, {"$set": to_doc(name, vals)}).matched_count
+    except DuplicateKeyError:
+        raise ValueError(DUP_MSG.format(vals[3]))
+    if not matched:
         return jsonify(error="Inconnu"), 404
     return jsonify(ok=True)
 

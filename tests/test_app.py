@@ -14,6 +14,7 @@ except ImportError:   # environnement sans MongoDB : on utilise le faux en mémo
     from tests import fakes
     fakes.install()
 
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 from werkzeug.security import generate_password_hash
 
 from rga import clock, create_app
@@ -241,6 +242,62 @@ class RightsTests(Base):
         self.login(adm)
         r = adm.post("/api/suivi/multi", json=self.multi([{"Interviewer": "Enq2", "nbre_Entretien": 3}], zda=102))
         self.assertEqual(r.status_code, 200)
+
+    # --- une seule saisie par enquêteur, par date et par ZDA ---------------------------------------------------
+
+    def test_single_entry_per_interviewer_date_and_zda(self):
+        self.assertEqual(self.sup.post("/api/suivi", json=self.row()).status_code, 200)
+        for who in ("Enq1", " Enq1 "):   # même enquêteur (les espaces superflus sont ignorés)
+            r = self.sup.post("/api/suivi", json=self.row(who=who))
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("existe déjà", r.get_json()["error"])
+        self.assertEqual(self.db.suivi.count_documents({}), 1)
+
+    def test_same_interviewer_allowed_on_another_date_or_zda(self):
+        self.assertEqual(self.sup.post("/api/suivi", json=self.row()).status_code, 200)
+        autre_jour = dict(self.row(), date_jour="2026-11-03")
+        self.assertEqual(self.sup.post("/api/suivi", json=autre_jour).status_code, 200)
+        self.db.affectation.insert_one({"Jour": dt.datetime(2026, 11, 1), "Delegation": "Nabeul", "Secteur": "Secteur 1",
+                                        "ZDA": 103, "Supervisor": "Ali"})
+        self.assertEqual(self.sup.post("/api/suivi", json=self.row(zda=103)).status_code, 200)
+        self.assertEqual(self.db.suivi.count_documents({}), 3)
+
+    def test_multi_entry_rejects_existing_entry_and_writes_nothing(self):
+        self.db.interviewers.insert_one({"code_s": "S01", "code": "E3", "nom": "Enq3"})
+        self.assertEqual(self.sup.post("/api/suivi", json=self.row(who="Enq3")).status_code, 200)
+        r = self.sup.post("/api/suivi/multi", json=self.multi([
+            {"Interviewer": "Enq1", "nbre_Entretien": 4}, {"Interviewer": "Enq3", "nbre_Entretien": 2}]))
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("Ligne 2", r.get_json()["error"])
+        self.assertIn("Enq3", r.get_json()["error"])
+        self.assertEqual(self.db.suivi.count_documents({}), 1)   # Enq1 n'a pas été écrit non plus
+
+    def test_edit_cannot_create_a_duplicate(self):
+        self.db.interviewers.insert_one({"code_s": "S01", "code": "E3", "nom": "Enq3"})
+        self.sup.post("/api/suivi", json=self.row(who="Enq1"))
+        rid = self.sup.post("/api/suivi", json=self.row(who="Enq3")).get_json()["id"]
+        r = self.sup.put(f"/api/suivi/{rid}", json=self.row(who="Enq1"))   # Enq3 -> Enq1 : doublon
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("existe déjà", r.get_json()["error"])
+        self.assertEqual(self.sup.put(f"/api/suivi/{rid}", json=dict(self.row(who="Enq3"), nbre_Entretien=9)).status_code, 200)
+
+    def test_concurrent_duplicate_is_reported_as_a_normal_error(self):
+        """L'index unique rattrape une saisie simultanée passée entre la vérification et l'écriture."""
+        coll = type(self.db.suivi)
+        with mock.patch.object(coll, "insert_one", side_effect=DuplicateKeyError("E11000")):
+            r = self.sup.post("/api/suivi", json=self.row())
+        self.assertEqual((r.status_code, "existe déjà" in r.get_json()["error"]), (400, True))
+        self.db.interviewers.insert_one({"code_s": "S01", "code": "E3", "nom": "Enq3"})
+        real = coll.insert_many
+
+        def partial(coll_, docs, *a, **k):   # la 1re ligne passe, la 2e heurte l'index unique
+            real(coll_, docs[:1])
+            raise BulkWriteError({"nInserted": 1, "writeErrors": [{"code": 11000}]})
+        with mock.patch.object(coll, "insert_many", partial):
+            r = self.sup.post("/api/suivi/multi", json=self.multi([
+                {"Interviewer": "Enq1", "nbre_Entretien": 1}, {"Interviewer": "Enq3", "nbre_Entretien": 2}]))
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(self.db.suivi.count_documents({}), 0)   # tout ou rien
 
     def test_cannot_touch_foreign_row_or_affectation(self):
         adm = self.app.test_client()
