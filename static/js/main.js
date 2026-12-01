@@ -42,7 +42,11 @@ mn.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
 ["f1","f2","fd","zq","zs"].forEach(i=>$("#"+i).oninput=render);
 $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
 
-matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>render());
+/* Interrupteur de thème : l'état affiché suit toujours le thème réel (choix, réglage du système ou autre onglet) ; les graphiques reprennent les nouvelles couleurs. */
+const tsw=$("#tsw"),syncTheme=()=>{const dk=Theme.get()==="dark";tsw.setAttribute("aria-checked",dk);tsw.title=dk?"Passer au thème clair":"Passer au thème sombre"};
+tsw.onclick=()=>Theme.toggle();
+addEventListener("rga:theme",()=>{syncTheme();if(V=="dash")render()});
+syncTheme();
 function render(){
  if(!D)return;
  const R=()=>FX.reveal($("#v-"+V));

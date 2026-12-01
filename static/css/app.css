@@ -1,5 +1,5 @@
 :root{
-  color-scheme: light dark;
+  color-scheme: light;
 
   /* Surfaces */
   --bg:  #F3F5F2;
@@ -25,8 +25,9 @@
   --shadow: 0 1px 3px rgba(20,40,25,.10), 0 4px 12px rgba(20,40,25,.06);
 }
 
-@media (prefers-color-scheme: dark){
-  :root{
+/* Thème sombre : choisi par static/js/theme.js (réglage du système ou choix de l'utilisateur) */
+:root[data-theme=dark]{
+    color-scheme: dark;
     --bg:  #121A14;
     --card:#1B261E;
     --bd:  #2E3B31;
@@ -44,7 +45,6 @@
    --c4:#4A5B4E;
 
     --shadow: 0 1px 3px rgba(0,0,0,.4), 0 4px 12px rgba(0,0,0,.3);
-  }
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -127,7 +127,21 @@ dialog form{display:grid;gap:12px}
 .ft{text-align:center;color:var(--mu);font-size:12px;padding:24px 12px}
 
 /* Menu utilisateur */
-.um{position:relative;margin-left:auto}
+.hr{display:flex;align-items:center;gap:12px;margin-left:auto}
+.um{position:relative}
+/* Interrupteur de thème : la pastille glisse (courbe avec léger rebond) et l'icône pivote entre soleil et lune. */
+.tsw{position:relative;flex:none;width:56px;height:30px;padding:0;border:1px solid var(--bd);border-radius:999px;background:var(--hover);cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;transition:background .3s,border-color .2s}
+.tsw::before{content:"";position:absolute;inset:-7px -4px}   /* zone tactile d'au moins 44 px */
+.tsw:hover{border-color:var(--ac)}
+.tsw[aria-checked=true]{background:var(--ac-soft)}
+.tth{position:absolute;top:2px;left:2px;width:24px;height:24px;display:grid;place-items:center;border-radius:50%;background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.28);transition:left .35s cubic-bezier(.34,1.45,.5,1)}
+.tsw[aria-checked=true] .tth{left:28px}
+.tth svg{grid-area:1/1;width:15px;height:15px;transition:opacity .25s,rotate .4s cubic-bezier(.34,1.45,.5,1)}
+.tth .sun{color:#D98A00}
+.tth .moon{color:#7C9BFF;opacity:0;rotate:-90deg}
+.tsw[aria-checked=true] .sun{opacity:0;rotate:90deg}
+.tsw[aria-checked=true] .moon{opacity:1;rotate:0deg}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.35s}
 .ub{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:999px;cursor:pointer;font:inherit}
 .ub:hover,.ub[aria-expanded=true]{border-color:var(--ac)}
 .ub svg{width:14px;height:14px;transition:transform .15s}.ub[aria-expanded=true] svg{transform:rotate(180deg)}
@@ -152,7 +166,7 @@ dialog form{display:grid;gap:12px}
 .umenu hr{border:0;border-top:1px solid var(--bd);margin:6px 0}
 .um-bd{display:none}
 
-@media(prefers-color-scheme:dark){.logo{background:#fff;border-radius:6px;padding:3px}}
+:root[data-theme=dark] .logo{background:#fff;border-radius:6px;padding:3px}
 @media(max-width:640px){
  header{padding:10px 12px;gap:10px}.brand .h1{font-size:16px}.logo{height:30px}
  /* Navigation : bande segmentée sur toute la largeur, défilable si besoin, cibles tactiles de 44 px */

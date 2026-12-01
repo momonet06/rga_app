@@ -21,7 +21,7 @@ rga/
   routes/               auth_routes, data_routes, admin_routes, site_routes
 static/
   css/app.css
-  js/                   core, fx (animations), session (inactivité), dashboard, tables, account, main
+  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, main
   assets/               logo, Chart.js (chargé seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
@@ -95,3 +95,9 @@ npx esbuild entry.js --bundle --minify --format=iife --target=es2019 \
   --banner:js="/* motion $(node -p "require('motion/package.json').version") (MIT) - https://motion.dev */" \
   --outfile=<dépôt>/static/assets/motion.min.js
 ```
+
+## Thème clair / sombre
+
+Interrupteur dans l'en-tête, à droite. Par défaut le thème suit le système ; dès qu'on utilise l'interrupteur, le choix est mémorisé
+(`localStorage`, clé `rga:theme`) et partagé entre les onglets. `static/js/theme.js` est chargé dans `<head>` sans `defer` pour appliquer
+le thème avant le premier affichage ; les couleurs sombres sont définies une seule fois, dans `:root[data-theme=dark]` (`app.css`).

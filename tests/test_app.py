@@ -279,6 +279,26 @@ class SeoAndHeadersTests(Base):
         order = [html.index(x) for x in ("assets/motion.min.js", "js/core.js", "js/fx.js", "js/main.js")]
         self.assertEqual(order, sorted(order))
 
+    def test_theme_script_is_blocking_and_before_stylesheet(self):
+        html = self.c.get("/").get_data(as_text=True)
+        # Appliqué avant le premier affichage (pas de flash) : script externe sans defer, placé avant la feuille de style.
+        m = re.search(r'<script src="(/static/js/theme\.js\?v=[0-9a-f]{10})"></script>', html)
+        self.assertIsNotNone(m)
+        self.assertLess(html.index("js/theme.js"), html.index("css/app.css"))
+        self.assertEqual(self.c.get(m.group(1)).status_code, 200)
+
+    def test_theme_switch_markup_is_accessible_and_in_header(self):
+        html = self.c.get("/").get_data(as_text=True)
+        m = re.search(r'<button class="tsw" id="tsw"[^>]*>', html)
+        self.assertIsNotNone(m)
+        for attr in ('role="switch"', 'aria-checked="false"', 'aria-label="Thème sombre"'):
+            self.assertIn(attr, m.group(0))
+        header = html[html.index("<header"):html.index("</header>")]
+        self.assertIn('id="tsw"', header)
+        # à droite : après la navigation, avant le menu utilisateur
+        self.assertLess(header.index("</nav>"), header.index('id="tsw"'))
+        self.assertLess(header.index('id="tsw"'), header.index('id="um"'))
+
     def test_nav_indicator_and_menu_backdrop_markup(self):
         html = self.c.get("/").get_data(as_text=True)
         self.assertIn('class="nav-pill"', html)
