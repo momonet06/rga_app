@@ -15,7 +15,7 @@ async function api(u,o={}){
  if(!r.ok)throw new Error(j.error||"Erreur");
  return j}
 
-function show(ok){$("#login").hidden=ok;$("#app").hidden=!ok}
+function show(ok){$("#login").hidden=ok;$("#app").hidden=!ok;FX.screen(ok?$("#app"):$("#login"),!ok)}
 
 /* Ferme la session côté navigateur : efface toutes les données affichées puis revient à l'écran de connexion. */
 function endSession(reason,silent){

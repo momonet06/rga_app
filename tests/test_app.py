@@ -265,6 +265,26 @@ class SeoAndHeadersTests(Base):
         for js in re.findall(r'src="(/static/js/[^"]+)"', html):
             self.assertEqual(self.c.get(js).status_code, 200, js)
 
+    def test_motion_is_self_hosted_and_versioned(self):
+        html = self.c.get("/").get_data(as_text=True)
+        # Le moteur d'animation vient de notre domaine (CSP : script-src 'self'), jamais d'un CDN.
+        m = re.search(r'src="(/static/assets/motion\.min\.js\?v=[0-9a-f]{10})"', html)
+        self.assertIsNotNone(m)
+        self.assertNotRegex(html, r'<script[^>]+src="https?://')
+        r = self.c.get(m.group(1))
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("immutable", r.headers["Cache-Control"])
+        self.assertIn("window.Motion", r.get_data(as_text=True))
+        # motion doit être chargé avant fx.js, lui-même avant main.js
+        order = [html.index(x) for x in ("assets/motion.min.js", "js/core.js", "js/fx.js", "js/main.js")]
+        self.assertEqual(order, sorted(order))
+
+    def test_nav_indicator_and_menu_backdrop_markup(self):
+        html = self.c.get("/").get_data(as_text=True)
+        self.assertIn('class="nav-pill"', html)
+        self.assertIn('aria-label="Navigation principale"', html)
+        self.assertIn('id="umbd"', html)
+
     def test_gzip_and_conditional_static(self):
         r = self.c.get("/static/js/dashboard.js", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(r.headers.get("Content-Encoding"), "gzip")

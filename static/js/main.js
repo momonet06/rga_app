@@ -2,10 +2,10 @@
 /* Point d'entrée : connexion, navigation, filtres, actions déléguées, démarrage. */
 
 $("#lf").onsubmit=async e=>{
- e.preventDefault();const b=$("#lb");b.disabled=true;$("#lerr").textContent="";
+ e.preventDefault();const b=$("#lb");b.disabled=true;b.setAttribute("aria-busy","true");$("#lerr").textContent="";
  try{const s=await api("/api/login",{method:"POST",body:JSON.stringify({login:$("#lg").value,password:$("#pw").value})});$("#pw").value="";enter(s)}
- catch(x){$("#lerr").textContent=x.message}
- finally{b.disabled=false}};
+ catch(x){$("#lerr").textContent=x.message;FX.pop($("#lerr"));FX.shake($(".login-card"))}
+ finally{b.disabled=false;b.removeAttribute("aria-busy")}};
 
 function enter(s){
  show(s.ok);if(!s.ok)return;
@@ -13,7 +13,7 @@ function enter(s){
  $("#uname").textContent=$("#uname2").textContent=s.name;$("#urole").textContent=$("#urole2").textContent=rl;
  $("#av").textContent=s.name.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join("");
  document.querySelectorAll(".adm").forEach(e=>e.classList.toggle("hide",ROLE!="admin"));
- IDLE_S=s.idle_max||300;Idle.start(IDLE_S);go("dash");load()}
+ IDLE_S=s.idle_max||300;Idle.start(IDLE_S);setM(false);FX.arm();go("dash");load()}
 
 async function logout(){try{await api("/api/logout",{method:"POST"})}catch(e){}endSession(null)}
 $("#out").onclick=logout;
@@ -22,13 +22,22 @@ function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.d
  r.sectors.forEach(s=>M.sc[s.code]={...s,dnom:M.dn[s.deleg]});
  r.zda.forEach(z=>{const s=M.sc[z.sect]||{};M.zd[z.code]={...z,snom:s.nom,dnom:s.dnom}});
  $("#fd").innerHTML="<option value=''>Toutes</option>"+r.delegations.map(d=>`<option>${esc(d.nom)}</option>`).join("")}
-function go(v){V=v;document.querySelectorAll("nav button").forEach(x=>x.classList.toggle("on",x.dataset.v==v));
- ["dash","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));render()}
+function go(v){const p=V;V=v;
+ document.querySelectorAll("nav button").forEach(x=>{const a=x.dataset.v==v;x.classList.toggle("on",a);a?x.setAttribute("aria-current","page"):x.removeAttribute("aria-current")});
+ ["dash","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
+ FX.tab();if(p!=v){FX.arm();FX.view($("#v-"+v),p,v)}render()}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.v));
-const um=$("#um"),mn=$("#umenu"),setM=o=>{mn.classList.toggle("open",o);$("#ub").setAttribute("aria-expanded",o)};
-$("#ub").onclick=e=>{e.stopPropagation();setM(!mn.classList.contains("open"))};
+/* Menu utilisateur : l'état logique (mo) est séparé de la présence dans le DOM, que FX.menu garde le temps de l'animation de sortie. */
+const um=$("#um"),mn=$("#umenu"),bd=$("#umbd");let mo=false;
+const setM=o=>{if(o===mo)return;mo=o;$("#ub").setAttribute("aria-expanded",o);FX.menu(mn,bd,o)},
+ mitems=()=>[...mn.querySelectorAll("[role=menuitem]:not(.hide)")];
+$("#ub").onclick=e=>{e.stopPropagation();setM(!mo);if(mo&&e.detail===0)mitems()[0]?.focus()};   // clavier : focus sur le 1er choix
+bd.onclick=()=>setM(false);
 document.addEventListener("click",e=>{if(!um.contains(e.target)||e.target.closest("#umenu a,#umenu button"))setM(false)});
-document.addEventListener("keydown",e=>{if(e.key=="Escape")setM(false)});
+document.addEventListener("keydown",e=>{if(e.key=="Escape"&&mo){setM(false);$("#ub").focus()}});
+mn.addEventListener("keydown",e=>{const L=mitems(),i=L.indexOf(document.activeElement);let n=-1;
+ if(e.key=="ArrowDown")n=(i+1)%L.length;else if(e.key=="ArrowUp")n=(i-1+L.length)%L.length;else if(e.key=="Home")n=0;else if(e.key=="End")n=L.length-1;
+ if(n>=0){e.preventDefault();L[n].focus()}});
 mn.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
 ["f1","f2","fd","zq","zs"].forEach(i=>$("#"+i).oninput=render);
 $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
@@ -36,8 +45,10 @@ $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>render());
 function render(){
  if(!D)return;
- if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash")dash()}).catch(()=>{$("#err").textContent="Impossible de charger les graphiques."});return}
- V=="comptes"?comptes():V=="profil"?profil():grid(V)}
+ const R=()=>FX.reveal($("#v-"+V));
+ if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){dash();R()}}).catch(()=>{$("#err").textContent="Impossible de charger les graphiques."});return}
+ if(V=="comptes"){comptes().then(R);return}
+ V=="profil"?profil():grid(V);R()}
 
 /* Actions déléguées (remplacent les onclick="…" inline : la CSP n'autorise plus de script en ligne). */
 document.addEventListener("click",e=>{

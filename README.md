@@ -21,9 +21,10 @@ rga/
   routes/               auth_routes, data_routes, admin_routes, site_routes
 static/
   css/app.css
-  js/                   core, session (inactivité), dashboard, tables, account, main
-  assets/               logo, Chart.js (chargé seulement après connexion)
+  js/                   core, fx (animations), session (inactivité), dashboard, tables, account, main
+  assets/               logo, Chart.js (chargé seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
+scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
 tests/                  39 tests (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
@@ -78,3 +79,19 @@ Règle appliquée **des deux côtés** :
 3. Seule la page d'accueil est indexable ; l'API et les données restent derrière l'authentification (`noindex`).
 4. Idéal : ajouter une image Open Graph de 1200×630 px (le logo actuel est petit).
 5. Plan Render gratuit : le service s'endort après ~15 min d'inactivité, ce qui ralentit le crawl.
+
+## Animations
+
+`static/js/fx.js` utilise [Motion](https://motion.dev) (MIT), la version sans React de Framer Motion, embarquée dans
+`static/assets/motion.min.js` (auto-hébergée : la CSP n'autorise que `'self'`). Au programme : indicateur d'onglet qui glisse,
+menu utilisateur animé (panneau bas sur mobile), transitions entre vues, apparition au défilement, retour d'appui sur les boutons.
+Tout est facultatif : si le fichier manque, ou si l'utilisateur a activé « réduire les animations », l'application fonctionne à l'identique, sans mouvement.
+
+Régénérer le bundle (Node 18+) :
+
+```bash
+mkdir /tmp/mb && cd /tmp/mb && npm i motion esbuild && cp <dépôt>/scripts/motion/entry.js .
+npx esbuild entry.js --bundle --minify --format=iife --target=es2019 \
+  --banner:js="/* motion $(node -p "require('motion/package.json').version") (MIT) - https://motion.dev */" \
+  --outfile=<dépôt>/static/assets/motion.min.js
+```

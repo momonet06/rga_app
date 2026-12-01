@@ -25,7 +25,9 @@
 <link rel="preload" as="image" href="/static/assets/logo.png?v={{V}}">
 <link rel="stylesheet" href="/static/css/app.css?v={{V}}">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"{{PUBLIC_URL}}/#website","name":"RGA Nabeul","alternateName":"Recensement Général de l’Agriculture 2026/2027 – CRDA Nabeul","url":"{{PUBLIC_URL}}/","inLanguage":"fr"},{"@type":"WebPage","@id":"{{PUBLIC_URL}}/#webpage","url":"{{PUBLIC_URL}}/","name":"RGA 2026/2027 – Suivi des entretiens | CRDA Nabeul","isPartOf":{"@id":"{{PUBLIC_URL}}/#website"},"inLanguage":"fr"}]}</script>
+<script src="/static/assets/motion.min.js?v={{V}}" defer></script>
 <script src="/static/js/core.js?v={{V}}" defer></script>
+<script src="/static/js/fx.js?v={{V}}" defer></script>
 <script src="/static/js/session.js?v={{V}}" defer></script>
 <script src="/static/js/dashboard.js?v={{V}}" defer></script>
 <script src="/static/js/tables.js?v={{V}}" defer></script>
@@ -59,8 +61,8 @@
 </main>
 
 <div id="app" hidden>
-<header><div class="brand"><img class="logo" src="/static/assets/logo.png" alt="Logo RGA" width="77" height="83" decoding="async"><p class="h1">RGA NABEUL</p></div><nav><button data-v="dash" class="on">Tableau de bord</button><button data-v="suivi">Suivi journalier</button><button data-v="affectation" class="adm">Affectations</button><button data-v="comptes" class="adm">Comptes</button></nav>
-<div class="um" id="um"><button class="ub" id="ub" aria-haspopup="true" aria-expanded="false"><span class="av" id="av"></span><span class="un"><b id="uname"></b><small id="urole"></small></span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8l5 5 5-5"/></svg></button>
+<header><div class="brand"><img class="logo" src="/static/assets/logo.png" alt="Logo RGA" width="77" height="83" decoding="async"><p class="h1">RGA NABEUL</p></div><nav aria-label="Navigation principale"><span class="nav-pill" aria-hidden="true"></span><button data-v="dash" class="on" aria-current="page">Tableau de bord</button><button data-v="suivi">Suivi journalier</button><button data-v="affectation" class="adm">Affectations</button><button data-v="comptes" class="adm">Comptes</button></nav>
+<div class="um" id="um"><div class="um-bd" id="umbd" aria-hidden="true"></div><button class="ub" id="ub" aria-haspopup="true" aria-expanded="false"><span class="av" id="av"></span><span class="un"><b id="uname"></b><small id="urole"></small></span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8l5 5 5-5"/></svg></button>
 <div class="umenu" id="umenu" role="menu"><div class="uh"><b id="uname2"></b><small id="urole2"></small></div><button data-go="profil" role="menuitem">👤 Mon profil</button><a class="adm" href="/api/export" role="menuitem">⬇ Télécharger Excel</a><hr><button class="dg" id="out" role="menuitem">⏻ Déconnexion</button></div></div>
 </header>
 <main id="content">
