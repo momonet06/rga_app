@@ -5,6 +5,7 @@ from flask import Blueprint, abort, jsonify, session
 from pymongo import ASCENDING
 
 import datetime as dt
+from collections import Counter
 
 from ..auth import auth, mine
 from ..ctx import db
@@ -62,6 +63,10 @@ def data():
     ref, aff, suivi = read_ref(), read_rows("affectation"), read_rows("suivi")
     if session.get("role") == "superviseur":      # le superviseur ne voit que son périmètre
         nom, code = session["name"], session["sup"]
+        # Nombre total de ZDA par délégation, calculé AVANT le filtrage : le tableau de bord affiche « ZDA couvertes » sur le total
+        # de la délégation, pas sur les seules ZDA du superviseur. Seuls des compteurs sortent d'ici, jamais les ZDA des autres.
+        deleg_de = {x["code"]: x["deleg"] for x in ref["sectors"]}
+        par_deleg = Counter(deleg_de.get(x["sect"]) for x in ref["zda"])
         aff = [x for x in aff if x["Supervisor"] == nom]
         z = {x["ZDA"] for x in aff}
         suivi = [x for x in suivi if x["ZDA"] in z]
@@ -70,6 +75,7 @@ def data():
         ref["sectors"] = [x for x in ref["sectors"] if x["code"] in sc]
         dl = {x["deleg"] for x in ref["sectors"]}
         ref["delegations"] = [x for x in ref["delegations"] if x["code"] in dl]
+        ref["zda_par_deleg"] = {c: par_deleg[c] for c in dl}
         ref["supervisors"] = [x for x in ref["supervisors"] if x["code"] == code]
         ref["interviewers"] = [x for x in ref["interviewers"] if x["code_s"] == code]
     return jsonify(ref=ref, suivi=suivi, affectation=aff)

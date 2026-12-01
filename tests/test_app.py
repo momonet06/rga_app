@@ -175,6 +175,20 @@ class RightsTests(Base):
         self.assertEqual([z["code"] for z in j["ref"]["zda"]], [101])
         self.assertEqual([i["code"] for i in j["ref"]["interviewers"]], ["E1"])
 
+    def test_supervisor_gets_delegation_zda_totals_without_other_supervisors_zda(self):
+        j = self.sup.get("/api/data").get_json()
+        # Nabeul compte 2 ZDA (101 pour Ali, 102 pour Sami) : Ali voit le total, mais pas la ZDA 102.
+        self.assertEqual(j["ref"]["zda_par_deleg"], {"D1": 2})
+        self.assertEqual([z["code"] for z in j["ref"]["zda"]], [101])
+        self.assertNotIn(102, [z["code"] for z in j["ref"]["zda"]])
+        self.assertNotIn("102", str(j["affectation"]))
+
+    def test_admin_data_has_no_delegation_totals_field(self):
+        self.login(self.c, "admin", "motdepasse-admin-12")
+        j = self.c.get("/api/data").get_json()
+        self.assertNotIn("zda_par_deleg", j["ref"])
+        self.assertEqual(len(j["ref"]["zda"]), 2)
+
     def test_supervisor_login_is_case_insensitive(self):
         self.assertEqual(self.login(self.app.test_client(), "s01", "passe-ali-123").status_code, 200)
 

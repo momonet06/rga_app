@@ -27,11 +27,14 @@ function dash(){
  const byZ={};S.forEach(r=>byZ[r.ZDA]=(byZ[r.ZDA]||0)+(+r.nbre_Entretien||0));
  const days=[...new Set(S.map(r=>r.date_jour))].sort(),avg=days.length?real/days.length:0;
  const inter=new Set(S.map(r=>r.Interviewer)),aff=new Set(D.affectation.filter(r=>!fd||r.Delegation==fd).map(r=>r.ZDA));
- const cov=Object.keys(byZ).filter(k=>byZ[k]>0).length,rest=Math.max(prev-real,0),affN=[...aff].filter(z=>M.zd[z]).length,tot=` / ${zs.length}`;
+ const cov=Object.keys(byZ).filter(k=>byZ[k]>0).length,rest=Math.max(prev-real,0),affN=[...aff].filter(z=>M.zd[z]).length;
+ /* « ZDA couvertes » et « ZDA affectées » : pour un superviseur, le total est celui de la délégation (toutes ses ZDA, y compris celles des
+    autres superviseurs), fourni par le serveur sous forme de simples compteurs (ref.zda_par_deleg). Pour l'administrateur, c'est le total des ZDA visibles. */
+ const ZD=D.ref.zda_par_deleg,totC=` / ${ZD?D.ref.delegations.filter(d=>!fd||d.nom==fd).reduce((a,d)=>a+(ZD[d.code]||0),0):zs.length}`;
  /* Indicateur = [libellé, texte final, valeur numérique, décimales, suffixe]. Le texte final fait foi ; les 3 derniers champs
     (facultatifs) ne servent qu'au compteur animé de fx.js, qui rétablit toujours le texte exact à la fin. */
  const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %",pc(real,prev),1," %"],["Entretiens réalisés",fmt(real),real],["Exploitations prévues",fmt(prev),prev],["Reste à réaliser",fmt(rest),rest],
-  ["ZDA couvertes",cov+tot,cov,0,tot],["ZDA affectées",affN+tot,affN,0,tot],["Enquêteurs actifs",inter.size,inter.size],
+  ["ZDA couvertes",cov+totC,cov,0,totC],["ZDA affectées",affN+totC,affN,0,totC],["Enquêteurs actifs",inter.size,inter.size],
   ["Moyenne / jour",avg.toFixed(1),avg,1],["Jours restants (estim.)",avg?Math.ceil(rest/avg):"—",avg?Math.ceil(rest/avg):null],["Dernière saisie",days.length?days[days.length-1].split("-").reverse().join("/"):"—"]];
  $("#kpis").innerHTML=K.map(k=>`<div class="card kpi"><span>${k[0]}</span><b${k[2]!=null?` data-v="${k[2]}" data-d="${k[3]||0}" data-s="${esc(k[4]||"")}" data-t="${esc(k[1])}"`:""}>${k[1]}</b></div>`).join("");
  FX.count($("#kpis"));
