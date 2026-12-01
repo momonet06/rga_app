@@ -46,6 +46,9 @@ function dash(){
  const iv={};S.forEach(r=>iv[r.Interviewer]=(iv[r.Interviewer]||0)+(+r.nbre_Entretien||0));const il=Object.keys(iv).sort((a,b)=>iv[b]-iv[a]);
  chart("ch3",{type:"bar",data:{labels:il,datasets:[{label:"Entretiens",data:il.map(n=>iv[n]),backgroundColor:C3}]},options:{indexAxis:"y"}});
  const st=z=>{const r=byZ[z.code]||0;return r&&r>=z.expl?"Terminée":r?"En cours":"Non démarrée"},cnt={Terminée:0,"En cours":0,"Non démarrée":0};zs.forEach(z=>cnt[st(z)]++);
+ /* Superviseur : « Non démarrée » = total des ZDA de la délégation (fourni par le serveur, ref.zda_par_deleg) moins celles terminées ou en cours,
+    cohérent avec « ZDA couvertes x / total » ; les ZDA des autres superviseurs ne sont jamais envoyées, seulement ce compteur. Administrateur : inchangé. */
+ if(ZD){const tot=D.ref.delegations.filter(d=>!fd||d.nom==fd).reduce((a,d)=>a+(ZD[d.code]||0),0);cnt["Non démarrée"]=Math.max(tot-cnt["Terminée"]-cnt["En cours"],0)}
  chart("ch4",{type:"doughnut",data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:[C1,C2,C4]}]}});
  $("#tdel").innerHTML="<tr><th>Délégation<th class=n>ZDA<th class=n>Prévu<th class=n>Réalisé<th>Avancement"+dl.map(n=>{const zz=zs.filter(z=>z.dnom==n),p=P[n]||0,r=R[n]||0;
   return`<tr><td>${esc(n)}<td class=n>${zz.length}<td class=n>${fmt(p)}<td class=n>${fmt(r)}<td><div style="display:flex;gap:8px;align-items:center"><div class=bar style="flex:1"><i style="width:${pc(r,p)}%"></i></div>${pc(r,p).toFixed(0)}%</div>`}).join("");
