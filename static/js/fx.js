@@ -95,6 +95,24 @@ const FX=(()=>{
    try{const stop=M.inView(e,()=>{run(e,0);stop()},{margin:"0px 0px -6% 0px"})}
    catch(x){e.style.opacity="";$$(e,".bar i[data-w]").forEach(i=>{i.style.width=i.dataset.w})}})}
 
+ /* ── Compteurs des indicateurs ──
+    Après une navigation ou une connexion (même condition que reveal) : de 0 à la valeur, calé sur l'apparition en cascade des cartes.
+    Ensuite, quand un filtre change : de la valeur affichée à la nouvelle, sans repartir de 0 (et rien ne bouge si la valeur est identique).
+    Le texte exact (data-t) est rétabli à la fin ; sans animation, le texte final est déjà dans la page. */
+ const cur={},ctl={};
+ const fmtN=(x,d)=>d?x.toFixed(d):Math.round(x).toLocaleString("fr-FR");     // mêmes formats que fmt() et toFixed() de dashboard.js
+ function count(root){
+  const first=!!armed&&Date.now()-armed<=4000;
+  $$(root,"b[data-v]").forEach((b,i)=>{
+   const v=+b.dataset.v,d=+b.dataset.d||0,suf=b.dataset.s||"",final=()=>{b.textContent=b.dataset.t;cur[i]=v};
+   ctl[i]&&ctl[i].stop();ctl[i]=null;                                              // un tween en cours est interrompu
+   const from=first?0:(i in cur?cur[i]:v);
+   if(!on()||!isFinite(v)||from===v){final();return}
+   const show=x=>{cur[i]=x;b.textContent=fmtN(x,d)+suf};
+   show(from);
+   ctl[i]=A(from,v,{duration:first?.9:.5,ease:EASE,delay:first?Math.min(i+1,9)*.045+.1:0,onUpdate:show,onComplete:final});
+   if(!ctl[i])final()})}
+
  /* ── Micro-interactions ── */
  const shake=el=>{if(on()&&el)A(el,{x:[0,-9,8,-6,4,0]},{duration:.4})};                  // erreur de connexion
  const pop=el=>{if(on()&&el)A(el,{opacity:[0,1],y:[-4,0]},{duration:.25,ease:EASE})};     // message qui apparaît
@@ -109,5 +127,5 @@ const FX=(()=>{
  if(nav&&window.ResizeObserver)new ResizeObserver(()=>tab(false)).observe(nav);
  document.fonts&&document.fonts.ready.then(()=>tab(false));
 
- return{tab,menu,view,screen,arm,reveal,shake,pop};
+ return{tab,menu,view,screen,arm,reveal,count,shake,pop};
 })();

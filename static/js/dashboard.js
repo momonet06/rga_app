@@ -27,11 +27,14 @@ function dash(){
  const byZ={};S.forEach(r=>byZ[r.ZDA]=(byZ[r.ZDA]||0)+(+r.nbre_Entretien||0));
  const days=[...new Set(S.map(r=>r.date_jour))].sort(),avg=days.length?real/days.length:0;
  const inter=new Set(S.map(r=>r.Interviewer)),aff=new Set(D.affectation.filter(r=>!fd||r.Delegation==fd).map(r=>r.ZDA));
- const cov=Object.keys(byZ).filter(k=>byZ[k]>0).length,rest=Math.max(prev-real,0);
- const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %"],["Entretiens réalisés",fmt(real)],["Exploitations prévues",fmt(prev)],["Reste à réaliser",fmt(rest)],
-  ["ZDA couvertes",`${cov} / ${zs.length}`],["ZDA affectées",`${[...aff].filter(z=>M.zd[z]).length} / ${zs.length}`],["Enquêteurs actifs",inter.size],
-  ["Moyenne / jour",avg.toFixed(1)],["Jours restants (estim.)",avg?Math.ceil(rest/avg):"—"],["Dernière saisie",days.length?days[days.length-1].split("-").reverse().join("/"):"—"]];
- $("#kpis").innerHTML=K.map(k=>`<div class="card kpi"><span>${k[0]}</span><b>${k[1]}</b></div>`).join("");
+ const cov=Object.keys(byZ).filter(k=>byZ[k]>0).length,rest=Math.max(prev-real,0),affN=[...aff].filter(z=>M.zd[z]).length,tot=` / ${zs.length}`;
+ /* Indicateur = [libellé, texte final, valeur numérique, décimales, suffixe]. Le texte final fait foi ; les 3 derniers champs
+    (facultatifs) ne servent qu'au compteur animé de fx.js, qui rétablit toujours le texte exact à la fin. */
+ const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %",pc(real,prev),1," %"],["Entretiens réalisés",fmt(real),real],["Exploitations prévues",fmt(prev),prev],["Reste à réaliser",fmt(rest),rest],
+  ["ZDA couvertes",cov+tot,cov,0,tot],["ZDA affectées",affN+tot,affN,0,tot],["Enquêteurs actifs",inter.size,inter.size],
+  ["Moyenne / jour",avg.toFixed(1),avg,1],["Jours restants (estim.)",avg?Math.ceil(rest/avg):"—",avg?Math.ceil(rest/avg):null],["Dernière saisie",days.length?days[days.length-1].split("-").reverse().join("/"):"—"]];
+ $("#kpis").innerHTML=K.map(k=>`<div class="card kpi"><span>${k[0]}</span><b${k[2]!=null?` data-v="${k[2]}" data-d="${k[3]||0}" data-s="${esc(k[4]||"")}" data-t="${esc(k[1])}"`:""}>${k[1]}</b></div>`).join("");
+ FX.count($("#kpis"));
  const dd={};S.forEach(r=>dd[r.date_jour]=(dd[r.date_jour]||0)+(+r.nbre_Entretien||0));let cu=0;
  chart("ch1",{data:{labels:days.map(d=>d.slice(5).split("-").reverse().join("/")),datasets:[{type:"bar",label:"Par jour",data:days.map(d=>dd[d]),backgroundColor:C1},{type:"line",label:"Cumul",data:days.map(d=>cu+=dd[d]),borderColor:C2,yAxisID:"y2",tension:.2}]},options:{scales:{y2:{position:"right",grid:{drawOnChartArea:false}}}}});
  const dl=D.ref.delegations.map(d=>d.nom).filter(n=>!fd||n==fd),P={},R={};

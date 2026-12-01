@@ -84,7 +84,7 @@ Règle appliquée **des deux côtés** :
 
 `static/js/fx.js` utilise [Motion](https://motion.dev) (MIT), la version sans React de Framer Motion, embarquée dans
 `static/assets/motion.min.js` (auto-hébergée : la CSP n'autorise que `'self'`). Au programme : indicateur d'onglet qui glisse,
-menu utilisateur animé (panneau bas sur mobile), transitions entre vues, apparition au défilement, retour d'appui sur les boutons.
+menu utilisateur animé (panneau bas sur mobile), transitions entre vues, apparition au défilement, compteurs animés sur les indicateurs, retour d'appui sur les boutons.
 Tout est facultatif : si le fichier manque, ou si l'utilisateur a activé « réduire les animations », l'application fonctionne à l'identique, sans mouvement.
 
 Régénérer le bundle (Node 18+) :
