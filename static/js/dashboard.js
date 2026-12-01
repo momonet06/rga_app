@@ -33,7 +33,7 @@ function dash(){
  const ZD=D.ref.zda_par_deleg,totC=` / ${ZD?D.ref.delegations.filter(d=>!fd||d.nom==fd).reduce((a,d)=>a+(ZD[d.code]||0),0):zs.length}`;
  /* Indicateur = [libellé, texte final, valeur numérique, décimales, suffixe]. Le texte final fait foi ; les 3 derniers champs
     (facultatifs) ne servent qu'au compteur animé de fx.js, qui rétablit toujours le texte exact à la fin. */
- const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %",pc(real,prev),1," %"],["Entretiens réalisés",fmt(real),real],["Entretiens prévues",fmt(prev),prev],["Reste à réaliser",fmt(rest),rest],
+ const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %",pc(real,prev),1," %"],["Entretiens réalisés",fmt(real),real],["Entretiens prévus",fmt(prev),prev],["Reste à réaliser",fmt(rest),rest],
   ["ZDA touchées",cov+totC,cov,0,totC],["ZDA affectées",affN+totC,affN,0,totC],["Enquêteurs actifs",inter.size,inter.size],
   ["Moyenne / jour",avg.toFixed(1),avg,1],["Jours restants (estim.)",avg?Math.ceil(rest/avg):"—",avg?Math.ceil(rest/avg):null],["Dernière saisie",days.length?days[days.length-1].split("-").reverse().join("/"):"—"]];
  $("#kpis").innerHTML=K.map(k=>`<div class="card kpi"><span>${k[0]}</span><b${k[2]!=null?` data-v="${k[2]}" data-d="${k[3]||0}" data-s="${esc(k[4]||"")}" data-t="${esc(k[1])}"`:""}>${k[1]}</b></div>`).join("");
@@ -69,7 +69,7 @@ async function presence(){
  const el=$("#cpres");if(!el||ROLE!="admin")return;
  try{
   const j=await api("/api/presence"),L=j.superviseurs,on=L.filter(x=>x.en_ligne).length;
-  el.innerHTML=`<h3>Superviseurs connectés <span class="tag ${on?"t1":""}">${on} / ${L.length}</span></h3>`+(L.length?`<div class="tw"><table><tr><th>Superviseur<th>État<th>Dernier accès<th>Dernière connexion</tr>`+
+  el.innerHTML=`<h3>Status des Connections <span class="tag ${on?"t1":""}">${on} / ${L.length}</span></h3>`+(L.length?`<div class="tw"><table><tr><th>Superviseur<th>État<th>Dernier accès<th>Dernière connexion</tr>`+
    L.map(x=>`<tr><td>${esc(x.nom)} <small style="color:var(--mu)">${esc(x.code)}</small><td><span class="tag ${x.en_ligne?"t1":""}">${x.en_ligne?"● En ligne":"Hors ligne"}</span><td>${x.last_seen?`${ago(Math.max(0,j.now-x.last_seen))} <small style="color:var(--mu)">(${stamp(x.last_seen)})</small>`:"Jamais connecté"}<td>${x.last_login?stamp(x.last_login):"—"}`).join("")+`</table></div>`:`<p style="color:var(--mu)">Aucun compte superviseur actif.</p>`)}
  catch(e){/* 401 : api() ferme déjà la session ; autre erreur : on garde l'affichage précédent */}}
 function startPresence(){stopPresence();presence();presT=setInterval(()=>{if(D&&V=="dash"&&!document.hidden)presence()},30000)}
