@@ -3,6 +3,8 @@
 Lancer :  python -m unittest discover -s tests -t .
 """
 import datetime as dt
+from collections import Counter
+import os
 import gzip
 import re
 import unittest
@@ -418,6 +420,20 @@ class PresenceTests(Base):
     def test_dashboard_card_markup_is_admin_only(self):
         html = self.c.get("/").get_data(as_text=True)
         self.assertRegex(html, r'<div class="card adm" id="cpres"')
+        self.assertRegex(html, r'<div class="card adm" id="csup"')   # enquêteurs par superviseur
+
+    def test_dates_are_displayed_in_tunisia_time(self):
+        root = os.path.join(os.path.dirname(__file__), "..", "static", "js")
+        core = open(os.path.join(root, "core.js"), encoding="utf-8").read()
+        dash = open(os.path.join(root, "dashboard.js"), encoding="utf-8").read()
+        self.assertIn('TZ="Africa/Tunis"', core)
+        self.assertRegex(dash, r"const stamp=.*timeZone:TZ")
+
+    def test_admin_gets_interviewers_with_their_supervisor_code(self):
+        self.login()
+        ref = self.c.get("/api/data").get_json()["ref"]
+        par_sup = Counter(i["code_s"] for i in ref["interviewers"])
+        self.assertEqual(par_sup, {"S01": 1, "S02": 1})
 
 
 class SeoAndHeadersTests(Base):

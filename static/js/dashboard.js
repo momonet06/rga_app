@@ -20,6 +20,7 @@ function themeCharts(){
 }
 function dash(){
  themeCharts();
+ supCount();
  const f1=$("#f1").value,f2=$("#f2").value,fd=$("#fd").value;
  const S=D.suivi.filter(r=>(!f1||r.date_jour>=f1)&&(!f2||r.date_jour<=f2)&&(!fd||r.Delegation==fd));
  const zs=Object.values(M.zd).filter(z=>!fd||z.dnom==fd);
@@ -56,6 +57,17 @@ function dash(){
  $("#tzda").innerHTML="<tr><th>ZDA<th>Secteur<th>Délégation<th class=n>Prévu<th class=n>Réalisé<th>Avancement<th>Statut"+zs.filter(z=>(!sf||st(z)==sf)&&(!q||`${z.code} ${z.snom}`.toLowerCase().includes(q)))
   .slice(0,300).map(z=>{const r=byZ[z.code]||0,s=st(z);return`<tr><td>${esc(z.code)}<td>${esc(z.snom)}<td>${esc(z.dnom)}<td class=n>${esc(z.expl)}<td class=n>${r}<td><div class=bar><i style="width:${pc(r,z.expl)}%"></i></div><td><span class="tag ${s=="Terminée"?"t1":s=="En cours"?"t2":""}">${s}</span>`}).join("")}
 
+/* Card « Enquêteurs par superviseur » (administrateur) : calculée côté navigateur à partir de ref.supervisors / ref.interviewers,
+   que l'administrateur reçoit en entier. */
+function supCount(){
+ const el=$("#csup");if(!el||ROLE!="admin")return;
+ const N={};D.ref.interviewers.forEach(i=>N[i.code_s]=(N[i.code_s]||0)+1);
+ const L=D.ref.supervisors.map(s=>({nom:s.nom,code:s.code,n:N[s.code]||0})).sort((a,b)=>b.n-a.n||a.nom.localeCompare(b.nom,"fr"));
+ const known=new Set(D.ref.supervisors.map(s=>s.code)),orph=D.ref.interviewers.filter(i=>!known.has(i.code_s)).length,tot=D.ref.interviewers.length;
+ el.innerHTML=`<h3>Enquêteurs par superviseur <span class="tag">${fmt(tot)} enquêteur(s)</span></h3>`+(L.length?`<div class="tw"><table><tr><th>Superviseur<th class=n>Enquêteurs</tr>`+
+  L.map(x=>`<tr><td>${esc(x.nom)} <small style="color:var(--mu)">${esc(x.code)}</small><td class=n>${x.n}`).join("")+
+  (orph?`<tr><td><i>Sans superviseur</i><td class=n>${orph}`:"")+`</table></div>`:`<p style="color:var(--mu)">Aucun superviseur.</p>`)}
+
 /* Card « Superviseurs connectés » (administrateur). Les durées sont calculées avec l'heure du serveur (pas de décalage d'horloge).
    Le sondage (30 s) n'est pas une activité : /api/presence ne prolonge pas la session. */
 let presT;
@@ -64,12 +76,12 @@ function ago(s){
  const m=Math.floor(s/60);if(m<60)return`il y a ${m} min`;
  const h=Math.floor(m/60);if(h<24)return`il y a ${h} h`;
  const d=Math.floor(h/24);return`il y a ${d} j`}
-const stamp=t=>new Date(t*1000).toLocaleString("fr-FR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+const stamp=t=>new Date(t*1000).toLocaleString("fr-FR",{timeZone:TZ,day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
 async function presence(){
  const el=$("#cpres");if(!el||ROLE!="admin")return;
  try{
   const j=await api("/api/presence"),L=j.superviseurs,on=L.filter(x=>x.en_ligne).length;
-  el.innerHTML=`<h3>Status des Connections <span class="tag ${on?"t1":""}">${on} / ${L.length}</span></h3>`+(L.length?`<div class="tw"><table><tr><th>Superviseur<th>État<th>Dernier accès<th>Dernière connexion</tr>`+
+  el.innerHTML=`<h3>Status des Connections <span class="tag ${on?"t1":""}">${on} / ${L.length}</span> <small style="color:var(--mu);font-weight:400">heure de Tunis</small></h3>`+(L.length?`<div class="tw"><table><tr><th>Superviseur<th>État<th>Dernier accès<th>Dernière connexion</tr>`+
    L.map(x=>`<tr><td>${esc(x.nom)} <small style="color:var(--mu)">${esc(x.code)}</small><td><span class="tag ${x.en_ligne?"t1":""}">${x.en_ligne?"● En ligne":"Hors ligne"}</span><td>${x.last_seen?`${ago(Math.max(0,j.now-x.last_seen))} <small style="color:var(--mu)">(${stamp(x.last_seen)})</small>`:"Jamais connecté"}<td>${x.last_login?stamp(x.last_login):"—"}`).join("")+`</table></div>`:`<p style="color:var(--mu)">Aucun compte superviseur actif.</p>`)}
  catch(e){/* 401 : api() ferme déjà la session ; autre erreur : on garde l'affichage précédent */}}
 function startPresence(){stopPresence();presence();presT=setInterval(()=>{if(D&&V=="dash"&&!document.hidden)presence()},30000)}

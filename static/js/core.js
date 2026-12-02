@@ -2,6 +2,8 @@
 /* Noyau : utilitaires, état partagé, appels API, fin de session. */
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),$=s=>document.querySelector(s),fmt=n=>(+n||0).toLocaleString("fr-FR"),pc=(a,b)=>b?Math.min(100,a/b*100):0;
 let D,M,CH={},V="dash",ROLE,ME={};
+/* Toutes les dates/heures affichées sont en heure de Tunisie (Africa/Tunis, UTC+1), quel que soit le fuseau de l'appareil. */
+const TZ="Africa/Tunis",today=()=>new Date().toLocaleDateString("en-CA",{timeZone:TZ});
 const dlg=$("#dlg");
 let IDLE_S=300;   // durée d'inactivité autorisée (secondes), fournie par le serveur à la connexion
 const dur=s=>s%60?`${s} secondes`:`${s/60} minute${s>60?"s":""}`;
@@ -22,7 +24,7 @@ function endSession(reason,silent){
  Idle.stop();stopPresence();
  document.querySelectorAll("dialog[open]").forEach(d=>d.close());
  Object.values(CH).forEach(c=>c&&c.destroy());CH={};D=M=null;ME={};
- ["kpis","tdel","tzda","fd","cpres"].forEach(i=>$("#"+i).innerHTML="");
+ ["kpis","tdel","tzda","fd","cpres","csup"].forEach(i=>$("#"+i).innerHTML="");
  ["suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).innerHTML="");
  $("#err").textContent="";
  show(false);

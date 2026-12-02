@@ -73,7 +73,7 @@ $("#idle").addEventListener("cancel",e=>{e.preventDefault();Idle.stay()});   // 
 document.querySelectorAll("img.logo").forEach(i=>{const rm=()=>i.remove();i.addEventListener("error",rm);if(i.complete&&!i.naturalWidth)rm()});
 
 const OWNER="Jhinaoui Med"; // nom affiché dans le copyright
-$("#ft").textContent=`© ${new Date().getFullYear()} ${OWNER} — Tous droits réservés (v2)`;
+$("#ft").textContent=`© ${new Date().toLocaleDateString("en-CA",{timeZone:TZ}).slice(0,4)} ${OWNER} — Tous droits réservés (v2)`;
 
 function boot(){
  api("/api/session").then(s=>{
