@@ -56,7 +56,7 @@ const FX=(()=>{
    a?a.then(end):end()}}
 
  /* ── Transition de page : la vue entre en glissant dans le sens de la navigation ── */
- const ORDER=["dash","suivi","affectation","comptes"];
+ const ORDER=["dash","carto","suivi","affectation","comptes"];
  function view(el,from,to){
   if(!on()||!el)return;
   const d=Math.sign(ORDER.indexOf(to)-ORDER.indexOf(from)),dir=ORDER.includes(from)&&ORDER.includes(to)&&d;
