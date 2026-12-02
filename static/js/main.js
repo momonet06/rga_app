@@ -24,7 +24,7 @@ function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.d
  $("#fd").innerHTML="<option value=''>Toutes</option>"+r.delegations.map(d=>`<option>${esc(d.nom)}</option>`).join("")}
 function go(v){const p=V;V=v;if(v!="dash")stopPresence();
  document.querySelectorAll("nav button").forEach(x=>{const a=x.dataset.v==v;x.classList.toggle("on",a);a?x.setAttribute("aria-current","page"):x.removeAttribute("aria-current")});
- ["dash","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
+ ["dash","carto","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
  FX.tab();if(p!=v){FX.arm();FX.view($("#v-"+v),p,v)}render()}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.v));
 /* Menu utilisateur : l'état logique (mo) est séparé de la présence dans le DOM, que FX.menu garde le temps de l'animation de sortie. */
@@ -45,12 +45,13 @@ $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
 /* Interrupteur de thème : l'état affiché suit toujours le thème réel (choix, réglage du système ou autre onglet) ; les graphiques reprennent les nouvelles couleurs. */
 const tsw=$("#tsw"),syncTheme=()=>{const dk=Theme.get()==="dark";tsw.setAttribute("aria-checked",dk);tsw.title=dk?"Passer au thème clair":"Passer au thème sombre"};
 tsw.onclick=()=>Theme.toggle();
-addEventListener("rga:theme",()=>{syncTheme();if(V=="dash")render()});
+addEventListener("rga:theme",()=>{syncTheme();if(V=="dash"||V=="carto")render()});
 syncTheme();
 function render(){
  if(!D)return;
  const R=()=>FX.reveal($("#v-"+V));
  if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){dash();R();if(ROLE=="admin"&&!presT)startPresence()}}).catch(()=>{$("#err").textContent="Impossible de charger les graphiques."});return}
+ if(V=="carto"){carto().then(R).catch(()=>{$("#err").textContent="Impossible de charger la carte."});return}
  if(V=="comptes"){comptes().then(R);return}
  V=="profil"?profil():grid(V);R()}
 
