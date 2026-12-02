@@ -204,3 +204,16 @@ dialog form{display:grid;gap:12px}
 .lh i{color:var(--ac);font-weight:700;font-style:normal}
 .lt{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px}
 .lt b{font-variant-numeric:tabular-nums}
+
+/* Cartographie (Leaflet est chargé à la demande ; son CSS vient de static/assets/leaflet/) */
+#cmap{height:min(72vh,680px);min-height:380px;background:var(--card);font:inherit}
+.leaflet-container{font:inherit}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--card);color:var(--tx)}
+.cp{display:grid;gap:6px;min-width:190px}.cp small{color:var(--mu)}
+.cp .bar{min-width:0}
+.leaflet-tooltip.zl{background:var(--card);color:var(--tx);border:1px solid var(--bd);padding:1px 5px;font-size:11px;line-height:1.25;text-align:center;box-shadow:none}
+#cmap.nolab .zl{display:none}
+:root[data-theme=dark] .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}
+.lg{display:flex;flex-wrap:wrap;gap:8px 18px}
+.lgi{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.lgi i{width:16px;height:16px;border-radius:4px;border:1px solid var(--bd)}
