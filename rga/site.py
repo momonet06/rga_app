@@ -9,6 +9,8 @@ TEMPLATE = os.path.join(BASE, "rga", "templates", "index.html")
 ASSET_DIRS = [os.path.join(BASE, "static", "css"), os.path.join(BASE, "static", "js")]
 ASSET_FILES = [os.path.join(BASE, "static", "assets", "chart.umd.min.js"),
                os.path.join(BASE, "static", "assets", "motion.min.js"),
+               os.path.join(BASE, "static", "assets", "leaflet", "leaflet.js"),
+               os.path.join(BASE, "static", "assets", "leaflet", "leaflet.css"),
                os.path.join(BASE, "static", "assets", "logo.png")]
 
 
