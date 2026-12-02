@@ -19,11 +19,11 @@ rga/
   errors.py             erreurs JSON (API) et vraie page 404
   templates/index.html  gabarit de la page d'accueil (SEO)
   rev.py                numéro de révision des données (temps réel)
-  routes/               auth_routes, data_routes, admin_routes, live_routes, site_routes
+  routes/               auth_routes, data_routes, admin_routes, live_routes, carto_routes, site_routes
 static/
   css/app.css
-  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, live (temps réel), main
-  assets/               logo, Chart.js (chargé seulement après connexion), motion.min.js (animations)
+  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, carto (carte), live (temps réel), main
+  assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
 tests/                  39 tests (python -m unittest discover -s tests -t .)
@@ -142,3 +142,17 @@ Les écrans se mettent à jour sans recharger la page, avec un délai de 5 s au 
 - **Pourquoi un sondage et pas SSE/WebSocket** : Render est configuré avec 1 worker et 4 threads ; un flux permanent par onglet épuiserait les threads.
 - Une modification faite directement dans la base (Atlas, `scripts/migrate_to_mongo.py`) n'incrémente pas la révision : elle apparaît au prochain
   rechargement de page ou à la prochaine écriture faite via l'application.
+
+## Cartographie des ZDA
+
+Menu « Cartographie » : chaque ZDA est dessinée sur la carte, colorée selon son avancement, avec son **nombre d'entretiens approuvés** et son **pourcentage d'avancement**
+(étiquette sur la forme dès le zoom 12, détail complet au clic). Filtres : délégation et recherche (n° de ZDA ou secteur) ; la ligne de synthèse signale aussi les ZDA sans géographie.
+
+- **Base** : champ `geographie` de la collection `zda`, un objet GeoJSON de type `Feature` (WGS84, ordre `[longitude, latitude]`). Une géométrie seule, un `FeatureCollection` d'un élément
+  ou le même objet stocké en texte JSON sont aussi acceptés ; un contenu inutilisable est ignoré (la ZDA est comptée « sans géographie »).
+- **Serveur** : `GET /api/carto` ne renvoie que les géométries (`properties.code` = code ZDA), avec le même périmètre que `/api/data` : un superviseur ne reçoit que les ZDA qui lui sont affectées.
+  Le champ `geographie` n'est pas ajouté à `/api/data`, pour ne pas alourdir le sondage temps réel.
+- **Chiffres** : calculés dans le navigateur depuis `/api/data` (donc en temps réel, sans repositionner la carte). Approuvés = somme de `nbre_Entretien` pour la ZDA ; avancement = approuvés / prévu (`expl`), plafonné à 100 %,
+  comme le tableau de bord.
+- **Leaflet 1.9.4** est hébergé dans `static/assets/leaflet/` (la CSP n'autorise que `'self'` pour les scripts). Le fond OpenStreetMap est la seule ressource externe : `img-src` autorise
+  `https://tile.openstreetmap.org`. Le bouton « Sans fond » de la carte permet de s'en passer.
