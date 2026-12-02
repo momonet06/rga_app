@@ -693,3 +693,74 @@ class ConfigTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+POLY = {"type": "Polygon", "coordinates": [[[10.7, 36.4], [10.8, 36.4], [10.8, 36.5], [10.7, 36.4]]]}
+FEAT = {"type": "Feature", "properties": {"secret": "x"}, "geometry": POLY}
+
+
+class CartoTests(Base):
+    """Cartographie : /api/carto sert les géométries du champ `geographie` de la collection zda."""
+
+    def geo(self, code, value):
+        self.db.zda.update_one({"code": code}, {"$set": {"geographie": value}})
+
+    def codes(self, c=None):
+        r = (c or self.c).get("/api/carto")
+        self.assertEqual(r.status_code, 200)
+        j = r.get_json()
+        self.assertEqual(j["type"], "FeatureCollection")
+        return sorted(f["properties"]["code"] for f in j["features"])
+
+    def test_requires_login(self):
+        self.assertEqual(self.c.get("/api/carto").status_code, 401)
+
+    def test_admin_gets_only_zda_with_a_geography_and_nothing_else(self):
+        self.geo(101, FEAT)
+        self.login()
+        j = self.c.get("/api/carto").get_json()
+        self.assertEqual(len(j["features"]), 1)
+        f = j["features"][0]
+        self.assertEqual(f["properties"], {"code": 101})   # les propriétés de la base ne sortent pas
+        self.assertEqual(f["geometry"], POLY)
+
+    def test_supervisor_only_gets_his_own_zda(self):
+        self.geo(101, FEAT)
+        self.geo(102, FEAT)
+        self.login(login="S01", pw="passe-ali-123")
+        self.assertEqual(self.codes(), [101])
+        self.login(login="admin")
+        self.assertEqual(self.codes(), [101, 102])
+
+    def test_accepts_feature_bare_geometry_collection_and_json_text(self):
+        import json
+        self.geo(101, POLY)
+        self.geo(102, json.dumps(FEAT))
+        self.login()
+        self.assertEqual(self.codes(), [101, 102])
+        self.geo(101, {"type": "FeatureCollection", "features": [FEAT]})
+        self.assertEqual(self.codes(), [101, 102])
+
+    def test_unusable_geography_is_ignored(self):
+        for bad in (None, "", "pas du json", 12, {}, {"type": "Feature"}, {"type": "Feature", "geometry": None},
+                    {"type": "Polygon", "coordinates": []}, {"type": "Feature", "geometry": {"type": "Bidon", "coordinates": [1]}}):
+            self.geo(101, bad)
+            self.login()
+            self.assertEqual(self.codes(), [], bad)
+
+    def test_page_has_the_map_view_and_self_hosted_leaflet(self):
+        r = self.c.get("/")
+        html = r.get_data(as_text=True)
+        self.assertIn('data-v="carto"', html)
+        self.assertIn('id="v-carto"', html)
+        self.assertLess(html.index("/static/js/carto.js"), html.index("/static/js/main.js"))
+        for attr in ("data-leaflet", "data-leaflet-css"):
+            m = re.search(attr + r'="(/static/assets/leaflet/[^"]+\?v=[0-9a-f]{10})"', html)
+            self.assertIsNotNone(m, attr)   # Leaflet vient de notre domaine (CSP : script-src 'self'), jamais d'un CDN
+            self.assertEqual(self.c.get(m.group(1)).status_code, 200)
+        self.assertEqual(self.c.get("/static/assets/leaflet/images/layers.png").status_code, 200)
+
+    def test_csp_allows_only_osm_tiles_as_external_images(self):
+        csp = self.c.get("/").headers["Content-Security-Policy"]
+        self.assertIn("img-src 'self' data: https://tile.openstreetmap.org;", csp)
+        self.assertIn("script-src 'self';", csp)
+        self.assertIn("connect-src 'self';", csp)
