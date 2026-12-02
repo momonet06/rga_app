@@ -11,7 +11,7 @@ NO_REFRESH = {"/api/session", "/api/presence", "/api/changes"}   # lecture seule
 NO_REDIRECT = {"/healthz"}
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; "
+       "img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; object-src 'none'; base-uri 'self'; "
        "form-action 'self'; frame-ancestors 'none'")
 
 COMPRESSIBLE = ("text/", "application/json", "application/javascript", "application/xml",
