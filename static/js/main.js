@@ -13,11 +13,11 @@ function enter(s){
  $("#uname").textContent=$("#uname2").textContent=s.name;$("#urole").textContent=$("#urole2").textContent=rl;
  $("#av").textContent=s.name.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join("");
  document.querySelectorAll(".adm").forEach(e=>e.classList.toggle("hide",ROLE!="admin"));
- IDLE_S=s.idle_max||300;Idle.start(IDLE_S);setM(false);FX.arm();go("dash");load()}
+ IDLE_S=s.idle_max||300;Idle.start(IDLE_S);setM(false);FX.arm();go("dash");load();Live.start()}
 
 async function logout(){try{await api("/api/logout",{method:"POST"})}catch(e){}endSession(null)}
 $("#out").onclick=logout;
-async function load(){try{D=await api("/api/data");maps();render();$("#err").textContent=""}catch(e){$("#err").textContent=e.message}}
+async function load(){try{D=await api("/api/data");Live.seen(D.rev);maps();render();$("#err").textContent=""}catch(e){$("#err").textContent=e.message}}
 function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.dn[d.code]=d.nom);
  r.sectors.forEach(s=>M.sc[s.code]={...s,dnom:M.dn[s.deleg]});
  r.zda.forEach(z=>{const s=M.sc[z.sect]||{};M.zd[z.code]={...z,snom:s.nom,dnom:s.dnom}});

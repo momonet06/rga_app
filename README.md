@@ -18,10 +18,11 @@ rga/
   site.py               rendu du gabarit HTML (URL publique, version des assets)
   errors.py             erreurs JSON (API) et vraie page 404
   templates/index.html  gabarit de la page d'accueil (SEO)
-  routes/               auth_routes, data_routes, admin_routes, site_routes
+  rev.py                numéro de révision des données (temps réel)
+  routes/               auth_routes, data_routes, admin_routes, live_routes, site_routes
 static/
   css/app.css
-  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, main
+  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, live (temps réel), main
   assets/               logo, Chart.js (chargé seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
@@ -77,7 +78,7 @@ Règle appliquée **des deux côtés** :
 Visible uniquement pour l'administrateur. Pour chaque superviseur ayant un compte : état (en ligne / hors ligne), dernier accès et dernière connexion.
 Les dates sont stockées dans la collection `users` (`last_login`, `last_seen`, `online`, en secondes epoch). `last_seen` est rafraîchi à chaque requête
 authentifiée du superviseur (écriture au plus toutes les 30 s). Un superviseur est « en ligne » s'il n'a pas cliqué sur Déconnexion et si son dernier accès
-date de moins de `SESSION_IDLE_SECONDS`. Endpoint : `GET /api/presence` (admin). La card se rafraîchit toutes les 30 s ; ce sondage ne prolonge pas la session admin.
+date de moins de `SESSION_IDLE_SECONDS`. Endpoint : `GET /api/presence` (admin). La card se rafraîchit toutes les 5 s tant qu’elle est affichée (voir « Temps réel ») ; ce sondage ne prolonge pas la session admin.
 
 ## Saisie multiple du suivi journalier
 
@@ -116,3 +117,28 @@ npx esbuild entry.js --bundle --minify --format=iife --target=es2019 \
 Interrupteur dans l'en-tête, à droite. Par défaut le thème suit le système ; dès qu'on utilise l'interrupteur, le choix est mémorisé
 (`localStorage`, clé `rga:theme`) et partagé entre les onglets. `static/js/theme.js` est chargé dans `<head>` sans `defer` pour appliquer
 le thème avant le premier affichage ; les couleurs sombres sont définies une seule fois, dans `:root[data-theme=dark]` (`app.css`).
+
+## Card « Enquêteurs par superviseur » (tableau de bord administrateur)
+
+Nombre d'enquêteurs rattachés à chaque superviseur (collection `interviewers`, champ `code_s`), du plus grand au plus petit, avec le total.
+Les enquêteurs dont le code superviseur est inconnu sont comptés à part (« Sans superviseur »). Calcul côté navigateur, sans route supplémentaire.
+
+## Fuseau horaire
+
+Toutes les dates et heures affichées (dernier accès, dernière connexion, date du jour proposée dans les formulaires) sont en heure de Tunisie
+(`Africa/Tunis`, constante `TZ` de `static/js/core.js`), quel que soit le fuseau de l'appareil. En base, les horodatages restent en secondes epoch (UTC).
+
+## Temps réel
+
+Les écrans se mettent à jour sans recharger la page, avec un délai de 5 s au plus.
+
+- **Serveur** : un compteur de révision (collection `meta`, document `rev`) est incrémenté à chaque ajout, modification ou suppression de `suivi` / `affectation`.
+  `GET /api/changes` renvoie ce numéro (et, pour l'administrateur, l'état des connexions). `GET /api/data` renvoie aussi la révision correspondant aux données.
+- **Navigateur** (`static/js/live.js`) : toutes les 5 s, `/api/changes` est interrogé ; si la révision a changé, les données sont rechargées et l'écran redessiné
+  en conservant le filtre de délégation, la recherche des tableaux (et leur focus) et la position de défilement. Aucune requête quand l'onglet est caché ;
+  vérification immédiate au retour sur l'onglet.
+- **Session** : ces sondages ne prolongent pas la session (`NO_REFRESH`) et ne comptent pas comme une activité du superviseur (`@watch`) : l'expiration
+  après 5 min d'inactivité et l'état « en ligne » restent exacts.
+- **Pourquoi un sondage et pas SSE/WebSocket** : Render est configuré avec 1 worker et 4 threads ; un flux permanent par onglet épuiserait les threads.
+- Une modification faite directement dans la base (Atlas, `scripts/migrate_to_mongo.py`) n'incrémente pas la révision : elle apparaît au prochain
+  rechargement de page ou à la prochaine écriture faite via l'application.

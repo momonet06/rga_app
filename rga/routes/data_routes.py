@@ -8,6 +8,7 @@ from pymongo.errors import BulkWriteError, DuplicateKeyError
 import datetime as dt
 from collections import Counter
 
+from .. import rev
 from ..auth import auth, mine
 from ..ctx import db
 from ..http import body
@@ -63,6 +64,7 @@ def guard(name, rid=None):
 @bp.get("/api/data")
 @auth
 def data():
+    version = rev.current()   # lu AVANT les données : une écriture survenue entre-temps sera détectée au sondage suivant
     ref, aff, suivi = read_ref(), read_rows("affectation"), read_rows("suivi")
     if session.get("role") == "superviseur":      # le superviseur ne voit que son périmètre
         nom, code = session["name"], session["sup"]
@@ -81,7 +83,7 @@ def data():
         ref["zda_par_deleg"] = {c: par_deleg[c] for c in dl}
         ref["supervisors"] = [x for x in ref["supervisors"] if x["code"] == code]
         ref["interviewers"] = [x for x in ref["interviewers"] if x["code_s"] == code]
-    return jsonify(ref=ref, suivi=suivi, affectation=aff)
+    return jsonify(ref=ref, suivi=suivi, affectation=aff, rev=version)
 
 
 @bp.post("/api/suivi/multi")
@@ -122,6 +124,7 @@ def add_multi():
         if any(w.get("code") == 11000 for w in e.details.get("writeErrors", [])):
             raise ValueError("Une saisie existe déjà pour l’un de ces enquêteurs à cette date et pour cette ZDA")
         raise
+    rev.bump()
     return jsonify(ok=True, n=len(docs))
 
 
@@ -139,6 +142,7 @@ def add(name):
         res = db[name].insert_one(to_doc(name, vals))
     except DuplicateKeyError:   # saisie concurrente (index unique du suivi)
         raise ValueError(DUP_MSG.format(vals[3]))
+    rev.bump()
     return jsonify(ok=True, id=str(res.inserted_id))
 
 
@@ -159,6 +163,7 @@ def edit(name, rid):
         raise ValueError(DUP_MSG.format(vals[3]))
     if not matched:
         return jsonify(error="Inconnu"), 404
+    rev.bump()
     return jsonify(ok=True)
 
 
@@ -170,4 +175,5 @@ def delete(name, rid):
     oid = to_oid(rid)
     guard(name, oid)
     db[name].delete_one({"_id": oid})
+    rev.bump()
     return jsonify(ok=True)

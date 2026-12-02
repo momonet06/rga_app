@@ -77,12 +77,14 @@ function ago(s){
  const h=Math.floor(m/60);if(h<24)return`il y a ${h} h`;
  const d=Math.floor(h/24);return`il y a ${d} j`}
 const stamp=t=>new Date(t*1000).toLocaleString("fr-FR",{timeZone:TZ,day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
-async function presence(){
+function renderPresence(j){
  const el=$("#cpres");if(!el||ROLE!="admin")return;
- try{
-  const j=await api("/api/presence"),L=j.superviseurs,on=L.filter(x=>x.en_ligne).length;
-  el.innerHTML=`<h3>Status des Connections <span class="tag ${on?"t1":""}">${on} / ${L.length}</span> <small style="color:var(--mu);font-weight:400">heure de Tunis</small></h3>`+(L.length?`<div class="tw"><table><tr><th>Superviseur<th>État<th>Dernier accès<th>Dernière connexion</tr>`+
-   L.map(x=>`<tr><td>${esc(x.nom)} <small style="color:var(--mu)">${esc(x.code)}</small><td><span class="tag ${x.en_ligne?"t1":""}">${x.en_ligne?"● En ligne":"Hors ligne"}</span><td>${x.last_seen?`${ago(Math.max(0,j.now-x.last_seen))} <small style="color:var(--mu)">(${stamp(x.last_seen)})</small>`:"Jamais connecté"}<td>${x.last_login?stamp(x.last_login):"—"}`).join("")+`</table></div>`:`<p style="color:var(--mu)">Aucun compte superviseur actif.</p>`)}
+ const L=j.superviseurs,on=L.filter(x=>x.en_ligne).length;
+ el.innerHTML=`<h3>Status des Connections <span class="tag ${on?"t1":""}">${on} / ${L.length}</span> <small style="color:var(--mu);font-weight:400">heure de Tunis</small></h3>`+(L.length?`<div class="tw"><table><tr><th>Superviseur<th>État<th>Dernier accès<th>Dernière connexion</tr>`+
+  L.map(x=>`<tr><td>${esc(x.nom)} <small style="color:var(--mu)">${esc(x.code)}</small><td><span class="tag ${x.en_ligne?"t1":""}">${x.en_ligne?"● En ligne":"Hors ligne"}</span><td>${x.last_seen?`${ago(Math.max(0,j.now-x.last_seen))} <small style="color:var(--mu)">(${stamp(x.last_seen)})</small>`:"Jamais connecté"}<td>${x.last_login?stamp(x.last_login):"—"}`).join("")+`</table></div>`:`<p style="color:var(--mu)">Aucun compte superviseur actif.</p>`)}
+async function presence(){
+ try{renderPresence(await api("/api/presence"))}
  catch(e){/* 401 : api() ferme déjà la session ; autre erreur : on garde l'affichage précédent */}}
-function startPresence(){stopPresence();presence();presT=setInterval(()=>{if(D&&V=="dash"&&!document.hidden)presence()},30000)}
-function stopPresence(){clearInterval(presT);presT=null}
+/* Premier affichage de la card ; ensuite Live (live.js) la met à jour toutes les 5 s avec /api/changes. */
+function startPresence(){presT=true;presence()}
+function stopPresence(){presT=null}

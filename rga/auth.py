@@ -76,18 +76,32 @@ def unauthorized():
     return jsonify(error=msg, expired=expired), 401
 
 
+def _check(quiet):
+    """None si la session est valide, sinon la réponse 401. `quiet` : ne pas rafraîchir le « dernier accès » du superviseur."""
+    if not session.get("ok"):
+        return unauthorized()
+    if session.get("role") == "superviseur":
+        u = get_user(session.get("sup"))
+        if not u or session.get("pv") != fingerprint(u["hash"]):
+            session.clear()   # compte désactivé ou mot de passe changé/réinitialisé : session invalidée
+            return unauthorized()
+        if not quiet:
+            touch(u)
+    return None
+
+
 def auth(f):
     @wraps(f)
     def w(*a, **k):
-        if not session.get("ok"):
-            return unauthorized()
-        if session.get("role") == "superviseur":
-            u = get_user(session.get("sup"))
-            if not u or session.get("pv") != fingerprint(u["hash"]):
-                session.clear()   # compte désactivé ou mot de passe changé/réinitialisé : session invalidée
-                return unauthorized()
-            touch(u)
-        return f(*a, **k)
+        return _check(False) or f(*a, **k)
+    return w
+
+
+def watch(f):
+    """Comme `auth`, pour les sondages automatiques du navigateur : ils ne comptent pas comme une activité de l'utilisateur."""
+    @wraps(f)
+    def w(*a, **k):
+        return _check(True) or f(*a, **k)
     return w
 
 

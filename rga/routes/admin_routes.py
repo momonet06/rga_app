@@ -24,9 +24,7 @@ def users_list():
                     for s in db.supervisors.find().sort("_id", ASCENDING)])
 
 
-@bp.get("/api/presence")
-@admin
-def presence():
+def presence_data():
     """Superviseurs ayant un compte : en ligne ou non, dernière connexion et dernier accès (secondes epoch)."""
     now = clock.now()
     comptes = {u["code"]: u for u in db.users.find({})}
@@ -39,7 +37,13 @@ def presence():
         rows.append({"code": s["code"], "nom": s["nom"], "last_login": u.get("last_login"), "last_seen": seen,
                      "en_ligne": bool(u.get("online") and seen and now - seen <= cfg.idle_seconds)})
     rows.sort(key=lambda r: (not r["en_ligne"], -(r["last_seen"] or 0), r["nom"]))
-    return jsonify(now=now, superviseurs=rows)
+    return dict(now=now, superviseurs=rows)
+
+
+@bp.get("/api/presence")
+@admin
+def presence():
+    return jsonify(presence_data())
 
 
 @bp.post("/api/users/<code>/password")

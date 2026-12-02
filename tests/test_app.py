@@ -436,6 +436,94 @@ class PresenceTests(Base):
         self.assertEqual(par_sup, {"S01": 1, "S02": 1})
 
 
+class LiveTests(Base):
+    """Temps réel : /api/changes (numéro de révision + présence), sans prolonger la session."""
+
+    def rev(self, c=None):
+        return (c or self.c).get("/api/changes").get_json()["rev"]
+
+    def test_requires_login(self):
+        self.assertEqual(self.c.get("/api/changes").status_code, 401)
+
+    def test_data_carries_the_revision(self):
+        self.login()
+        self.assertEqual(self.c.get("/api/data").get_json()["rev"], self.rev())
+
+    def test_every_write_changes_the_revision(self):
+        self.login()
+        r0 = self.rev()
+        row = {"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": 101, "Interviewer": "Enq1", "nbre_Entretien": 3}
+        rid = self.c.post("/api/suivi", json=row).get_json()["id"]
+        r1 = self.rev()
+        self.assertGreater(r1, r0)
+        self.assertEqual(self.c.put(f"/api/suivi/{rid}", json={**row, "nbre_Entretien": 4}).status_code, 200)
+        r2 = self.rev()
+        self.assertGreater(r2, r1)
+        self.c.delete(f"/api/suivi/{rid}", headers=JSON)
+        self.assertGreater(self.rev(), r2)
+
+    def test_multi_entry_changes_the_revision(self):
+        self.login()
+        r0 = self.rev()
+        r = self.c.post("/api/suivi/multi", json={"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": 101,
+                                                   "lignes": [{"Interviewer": "Enq1", "nbre_Entretien": 2}]})
+        self.assertEqual(r.status_code, 200)
+        self.assertGreater(self.rev(), r0)
+
+    def test_a_failed_write_does_not_change_the_revision(self):
+        self.login()
+        r0 = self.rev()
+        self.assertEqual(self.c.post("/api/suivi", json={"date_jour": "nimporte quoi"}).status_code, 400)
+        self.assertEqual(self.rev(), r0)
+
+    def test_supervisor_write_is_seen_by_admin(self):
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        self.login()
+        r0 = self.rev()
+        row = {"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": 101, "Interviewer": "Enq1", "nbre_Entretien": 5}
+        self.assertEqual(sup.post("/api/suivi", json=row).status_code, 200)
+        self.assertGreater(self.rev(), r0)
+
+    def test_presence_is_included_for_admin_only(self):
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        self.login()
+        j = self.c.get("/api/changes?presence=1").get_json()
+        self.assertEqual({r["code"] for r in j["presence"]["superviseurs"]}, {"S01", "S02"})
+        self.assertNotIn("presence", self.c.get("/api/changes").get_json())          # à la demande seulement
+        self.assertNotIn("presence", sup.get("/api/changes?presence=1").get_json())
+
+    def test_polling_does_not_extend_the_session(self):
+        self.login()
+        self.t += 200
+        self.assertEqual(self.c.get("/api/changes").status_code, 200)
+        self.t += 150   # 350 s depuis la dernière vraie activité
+        r = self.c.get("/api/changes")
+        self.assertEqual(r.status_code, 401)
+        self.assertTrue(r.get_json()["expired"])
+
+    def test_polling_is_not_supervisor_activity(self):
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        seen = self.t
+        self.t += 100
+        self.assertEqual(sup.get("/api/changes").status_code, 200)
+        self.login()
+        self.assertEqual(self.c.get("/api/presence").get_json()["superviseurs"][0]["last_seen"], seen)
+
+    def test_disabled_supervisor_is_cut_off_by_polling(self):
+        sup = self.app.test_client()
+        self.login(sup, "S01", "passe-ali-123")
+        self.login()
+        self.c.delete("/api/users/S01", headers=JSON)
+        self.assertEqual(sup.get("/api/changes").status_code, 401)
+
+    def test_live_script_is_loaded_before_main(self):
+        html = self.c.get("/").get_data(as_text=True)
+        self.assertLess(html.index("/static/js/live.js"), html.index("/static/js/main.js"))
+
+
 class SeoAndHeadersTests(Base):
     def test_home_page_seo(self):
         r = self.c.get("/")

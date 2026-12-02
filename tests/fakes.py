@@ -92,10 +92,14 @@ class Collection:
         r = self._find(flt)
         if r:
             r[0].update(update.get("$set", {}))
+            for k, v in update.get("$inc", {}).items():
+                r[0][k] = r[0].get(k, 0) + v
             return types.SimpleNamespace(matched_count=1)
         if upsert:
             doc = dict(flt)
             doc.update(update.get("$set", {}))
+            for k, v in update.get("$inc", {}).items():
+                doc[k] = doc.get(k, 0) + v
             self.insert_one(doc)
         return types.SimpleNamespace(matched_count=0)
 
