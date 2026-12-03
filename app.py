@@ -9,4 +9,4 @@ if __name__ == "__main__":
     if os.environ.get("APP_PASSWORD", "changeme") == "changeme":
         print("ATTENTION: mot de passe par defaut (changeme). Definissez APP_PASSWORD.")
     cfg = app.extensions["rga.settings"]
-    app.run(host=cfg.host, port=8080)
+    app.run(host=cfg.host, port=cfg.port)
