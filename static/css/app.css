@@ -238,3 +238,18 @@ dialog form{display:grid;gap:12px}
 .zrow{display:flex;flex-direction:row;align-items:center;gap:8px;padding:5px 4px;border-radius:6px;cursor:pointer;font-size:14px;font-weight:400;color:var(--tx)}
 .zrow:hover{background:var(--hover)}.zrow input{width:auto;margin:0;padding:0;box-shadow:none}.zrow small{color:var(--mu)}
 .zno{color:var(--mu);margin:6px 4px}
+
+/* Squelettes de chargement (voir skelOn() dans main.js) */
+.sk,#v-dash.loading .card:has(canvas)::after{background:linear-gradient(90deg,var(--bd) 25%,var(--hover) 50%,var(--bd) 75%) 0 0/200% 100%;animation:sk 1.3s ease-in-out infinite}
+@keyframes sk{to{background-position:-200% 0}}
+.sk{display:block;border-radius:6px}
+.sk-t{height:12px;width:55%}
+.sk-n{height:28px;width:40%}
+.sk-h{height:16px;width:35%;margin-bottom:14px}
+.sk-l{height:14px;margin:12px 0}.sk-l:last-child{width:70%}
+.sk-r{height:14px;min-width:40px}
+.sk-btn{height:38px;width:130px}
+.sk-in{height:38px;width:220px;max-width:100%}
+.sk-map{height:min(60vh,520px);border-radius:10px}
+#v-dash.loading canvas{display:none}
+#v-dash.loading .card:has(canvas)::after{content:"";display:block;height:240px;border-radius:10px}
