@@ -84,7 +84,8 @@ function renderPresence(j){
   L.map(x=>`<tr><td>${esc(x.nom)} <small style="color:var(--mu)">${esc(x.code)}</small><td><span class="tag ${x.en_ligne?"t1":""}">${x.en_ligne?"● En ligne":"Hors ligne"}</span><td>${x.last_seen?`${ago(Math.max(0,j.now-x.last_seen))} <small style="color:var(--mu)">(${stamp(x.last_seen)})</small>`:"Jamais connecté"}<td>${x.last_login?stamp(x.last_login):"—"}`).join("")+`</table></div>`:`<p style="color:var(--mu)">Aucun compte superviseur actif.</p>`)}
 async function presence(){
  try{renderPresence(await api("/api/presence"))}
- catch(e){/* 401 : api() ferme déjà la session ; autre erreur : on garde l'affichage précédent */}}
+ catch(e){/* 401 : api() ferme déjà la session ; autre erreur : on garde l'affichage précédent */
+  const c=$("#cpres");if(c&&c.querySelector(".sk"))c.innerHTML=""}}
 /* Premier affichage de la card ; ensuite Live (live.js) la met à jour toutes les 5 s avec /api/changes. */
 function startPresence(){presT=true;presence()}
 function stopPresence(){presT=null}

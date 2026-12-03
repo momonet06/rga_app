@@ -17,7 +17,27 @@ function enter(s){
 
 async function logout(){try{await api("/api/logout",{method:"POST"})}catch(e){}endSession(null)}
 $("#out").onclick=logout;
-async function load(){try{D=await api("/api/data");Live.seen(D.rev);maps();render();$("#err").textContent=""}catch(e){$("#err").textContent=e.message}}
+async function load(){try{D=await api("/api/data");Live.seen(D.rev);maps();render();$("#err").textContent=""}catch(e){skelClear();$("#err").textContent=e.message}}
+
+/* Squelettes de chargement : affichés tant que les premières données (D) ne sont pas arrivées, puis remplacés par le vrai contenu
+   (dash(), grid(), carto()… réécrivent la vue). Le rafraîchissement temps réel, lui, ne montre jamais de squelette. */
+const sk=(c,n=1)=>`<span class="sk ${c}"></span>`.repeat(n),
+ skRows=(c,n)=>Array.from({length:n},()=>`<tr>${("<td>"+sk("sk-r")).repeat(c)}</tr>`).join("");
+function skelOn(v){
+ $("#content").setAttribute("aria-busy","true");
+ if(v=="dash"){
+  const d=$("#v-dash");if(d.classList.contains("loading"))return;
+  d.classList.add("loading");
+  $("#kpis").innerHTML=Array.from({length:10},()=>`<div class="card kpi">${sk("sk-t")}<b class="sk sk-n"></b></div>`).join("");
+  $("#tdel").innerHTML=skRows(5,4);$("#tzda").innerHTML=skRows(7,8);
+  if(ROLE=="admin")["cpres","csup"].forEach(i=>$("#"+i).innerHTML=sk("sk-h")+sk("sk-l",3));
+  return}
+ const el=$("#v-"+v);if(!el||el.querySelector(".sk"))return;
+ el.innerHTML=`<div class="tools">${sk("sk-btn")}${sk("sk-in")}</div><div class="card">${v=="carto"?sk("sk-map"):sk("sk-h")+sk("sk-l",6)}</div>`}
+/* Échec du chargement : on enlève tous les squelettes. */
+function skelClear(){
+ $("#content").removeAttribute("aria-busy");$("#v-dash").classList.remove("loading");
+ ["kpis","tdel","tzda","cpres","csup","v-carto","v-suivi","v-affectation","v-comptes","v-profil"].forEach(i=>{const e=$("#"+i);if(e&&e.querySelector(".sk"))e.innerHTML=""})}
 function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.dn[d.code]=d.nom);
  r.sectors.forEach(s=>M.sc[s.code]={...s,dnom:M.dn[s.deleg]});
  r.zda.forEach(z=>{const s=M.sc[z.sect]||{};M.zd[z.code]={...z,snom:s.nom,dnom:s.dnom}});
@@ -48,9 +68,10 @@ tsw.onclick=()=>Theme.toggle();
 addEventListener("rga:theme",()=>{syncTheme();if(V=="dash"||V=="carto")render()});
 syncTheme();
 function render(){
- if(!D)return;
+ if(!D){skelOn(V);return}
+ $("#content").removeAttribute("aria-busy");
  const R=()=>FX.reveal($("#v-"+V));
- if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){dash();R();if(ROLE=="admin"&&!presT)startPresence()}}).catch(()=>{$("#err").textContent="Impossible de charger les graphiques."});return}
+ if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){$("#v-dash").classList.remove("loading");dash();R();if(ROLE=="admin"&&!presT)startPresence()}}).catch(()=>{skelClear();$("#err").textContent="Impossible de charger les graphiques."});return}
  if(V=="carto"){carto().then(R).catch(()=>{$("#err").textContent="Impossible de charger la carte."});return}
  if(V=="comptes"){comptes().then(R);return}
  V=="profil"?profil():grid(V);R()}
