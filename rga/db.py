@@ -34,4 +34,4 @@ def init_db(app, settings):
     try:
         ensure_indexes(database)
     except PyMongoError as e:
-        app.logger.warning("MongoDB injoignable au demarrage : %s", e)
+        app.logger.warning("Base de donnée injoignable au demarrage : %s", e)
