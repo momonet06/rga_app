@@ -156,3 +156,11 @@ Menu « Cartographie » : chaque ZDA est dessinée sur la carte, colorée selon 
   comme le tableau de bord.
 - **Leaflet 1.9.4** est hébergé dans `static/assets/leaflet/` (la CSP n'autorise que `'self'` pour les scripts). Le fond OpenStreetMap est la seule ressource externe : `img-src` autorise
   `https://tile.openstreetmap.org`. Le bouton « Sans fond » de la carte permet de s'en passer.
+- **Empilement** : la carte est isolée (`isolation:isolate` sur `#cmap`) car Leaflet utilise des z-index jusqu'à 1000 ; sans cela ses boutons passeraient au-dessus de l'en-tête et du menu utilisateur.
+
+## Affectation de plusieurs ZDA à la fois
+
+Dans la vue *Affectations*, « + Ajouter » propose, une fois le secteur choisi, la **liste de toutes ses ZDA avec des cases à cocher** (et « Tout sélectionner ») : une seule saisie crée une affectation par ZDA cochée,
+pour le même superviseur et la même date. Les ZDA déjà affectées sont signalées (« déjà affectée : … ») mais restent sélectionnables. La modification d'une ligne existante reste un formulaire simple (une seule ZDA).
+Côté serveur : `POST /api/affectation/multi` (`{Jour, Delegation, Secteur, Supervisor, zda:[…]}`, 200 ZDA maximum, administrateur uniquement), mêmes règles qu'une affectation simple, la ZDA devant en plus exister
+dans le référentiel et n'être pas répétée ; **tout ou rien** (rien n'est écrit si une seule ZDA est invalide). Le compteur de révision est incrémenté une seule fois.
