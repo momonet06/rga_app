@@ -15,6 +15,7 @@ from ..http import body
 from ..validation import DUP_MSG, SHEETS, check_suivi, check_unique_suivi, clean, to_doc
 
 MAX_MULTI = 50   # enquêteurs maximum par saisie groupée
+MAX_ZDA = 200    # ZDA maximum par affectation groupée
 
 bp = Blueprint("data", __name__)
 
@@ -124,6 +125,37 @@ def add_multi():
         if any(w.get("code") == 11000 for w in e.details.get("writeErrors", [])):
             raise ValueError("Une saisie existe déjà pour l’un de ces enquêteurs à cette date et pour cette ZDA")
         raise
+    rev.bump()
+    return jsonify(ok=True, n=len(docs))
+
+
+@bp.post("/api/affectation/multi")
+@auth
+def add_affectation_multi():
+    """Affecte plusieurs ZDA d'un secteur au même superviseur, à la même date.
+
+    Administrateur uniquement. Tout ou rien : chaque ZDA est entièrement validée (mêmes règles qu'une affectation simple,
+    plus : la ZDA doit exister dans le référentiel et ne pas être répétée) avant la moindre écriture.
+    """
+    guard("affectation")
+    d = body()
+    zs = d.get("zda")
+    if not isinstance(zs, list) or not 1 <= len(zs) <= MAX_ZDA:
+        raise ValueError(f"Sélectionnez entre 1 et {MAX_ZDA} ZDA")
+    docs, vus = [], set()
+    for z in zs:
+        try:
+            vals = clean("affectation", {"Jour": d.get("Jour"), "Delegation": d.get("Delegation"), "Secteur": d.get("Secteur"),
+                                         "ZDA": z, "Supervisor": d.get("Supervisor")})
+        except ValueError as e:
+            raise ValueError(f"ZDA {z} : {e}")
+        if vals[3] in vus:
+            raise ValueError(f"ZDA {vals[3]} en double")
+        if not db.zda.count_documents({"code": vals[3]}, limit=1):
+            raise ValueError(f"ZDA {vals[3]} inconnue")
+        vus.add(vals[3])
+        docs.append(to_doc("affectation", vals))
+    db.affectation.insert_many(docs)
     rev.bump()
     return jsonify(ok=True, n=len(docs))
 
