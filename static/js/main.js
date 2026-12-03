@@ -33,7 +33,9 @@ function skelOn(v){
   if(ROLE=="admin")["cpres","csup"].forEach(i=>$("#"+i).innerHTML=sk("sk-h")+sk("sk-l",3));
   return}
  const el=$("#v-"+v);if(!el||el.querySelector(".sk"))return;
- el.innerHTML=`<div class="tools">${sk("sk-btn")}${sk("sk-in")}</div><div class="card">${v=="carto"?sk("sk-map"):sk("sk-h")+sk("sk-l",6)}</div>`}
+ el.innerHTML=`<div class="tools">${sk("sk-btn")}${sk("sk-in")}</div>`+(v=="carto"
+  ?`<div class="card nopad">${sk("sk-map")}</div><div class="card mt14">${sk("sk-h")}${sk("sk-l")}</div>`
+  :`<div class="card">${sk("sk-h")+sk("sk-l",6)}</div>`)}
 /* Échec du chargement : on enlève tous les squelettes. */
 function skelClear(){
  $("#content").removeAttribute("aria-busy");$("#v-dash").classList.remove("loading");
@@ -72,7 +74,7 @@ function render(){
  $("#content").removeAttribute("aria-busy");
  const R=()=>FX.reveal($("#v-"+V));
  if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){$("#v-dash").classList.remove("loading");dash();R();if(ROLE=="admin"&&!presT)startPresence()}}).catch(()=>{skelClear();$("#err").textContent="Impossible de charger les graphiques."});return}
- if(V=="carto"){carto().then(R).catch(()=>{$("#err").textContent="Impossible de charger la carte."});return}
+ if(V=="carto"){carto().then(R).catch(()=>{skelClear();$("#err").textContent="Impossible de charger la carte."});return}
  if(V=="comptes"){comptes().then(R);return}
  V=="profil"?profil():grid(V);R()}
 

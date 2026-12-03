@@ -47,6 +47,9 @@ function cartoBuild(gj){
   `<div class="card" style="margin-top:14px"><h3>Avancement par ZDA <small style="color:var(--mu);font-weight:400">approuvés / prévu</small></h3><div class="lg" id="clg"></div></div>`;
  const osm=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}),nobase=L.layerGroup();
  LMAP=L.map("cmap",{layers:[osm],zoomSnap:.5,preferCanvas:false});
+ /* Fond animé (classe .ld) jusqu'à l'arrivée des premières tuiles ; « Sans fond » ou un réseau lent ne le laissent pas tourner indéfiniment. */
+ const mapEl=$("#cmap"),tilesDone=()=>mapEl.classList.remove("ld");
+ mapEl.classList.add("ld");osm.once("load",tilesDone);LMAP.once("baselayerchange",tilesDone);setTimeout(tilesDone,10000);
  L.control.layers({"Plan":osm,"Sans fond":nobase},null,{position:"topright"}).addTo(LMAP);
  LGEO=L.geoJSON(gj,{style:lstyle,
   pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:8}),
@@ -90,9 +93,12 @@ function cartoDraw(gj){
 function carto(){
  return cartoQ=cartoQ.catch(()=>{}).then(async()=>{
   if(V!="carto"||!D)return;
-  await ensureLeaflet();const gj=await cartoData();
-  if(V!="carto"||!D)return;
-  cartoDraw(gj)})}
+  if(!LMAP)skelOn("carto");   // 1re ouverture : squelette pendant le chargement de Leaflet et des géométries
+  try{
+   await ensureLeaflet();const gj=await cartoData();
+   if(V!="carto"||!D)return;
+   cartoDraw(gj)}
+  finally{$("#content").removeAttribute("aria-busy")}})}
 
 /* Fin de session : la carte et les géométries (données réservées) sont effacées. */
 function cartoReset(){
