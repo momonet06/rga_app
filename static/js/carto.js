@@ -6,7 +6,7 @@
    - « Entretiens approuvés » = somme de `nbre_Entretien` du suivi pour la ZDA ; avancement = approuvés / prévu (`expl`), plafonné à 100 %,
      exactement comme le tableau de bord. */
 const LABEL_ZOOM=12;   // en dessous de ce zoom, les étiquettes permanentes sont masquées (le survol et le clic donnent le détail)
-let LMAP,LGEO,LAY={},CARTO,cartoP,leafLoad,cartoQ=Promise.resolve(),CST={},cartoKey=null;
+let LMAP,LGEO,LAY={},CARTO,cartoP,leafLoad,cartoQ=Promise.resolve(),CST={},cartoKey=null,CRO=null;
 
 function ensureLeaflet(){
  if(window.L)return Promise.resolve();
@@ -57,7 +57,7 @@ function cartoBuild(gj){
   `<div class="card" style="padding:0;overflow:hidden"><div id="cmap" role="application" aria-label="Carte des ZDA"></div></div>`+
   `<div class="card" style="margin-top:14px"><h3>Avancement par ZDA <small style="color:var(--mu);font-weight:400">approuvés / prévu</small></h3><div class="lg" id="clg"></div></div>`;
  const osm=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}),nobase=L.layerGroup();
- LMAP=L.map("cmap",{layers:[osm],zoomSnap:.5,preferCanvas:true});
+ LMAP=L.map("cmap",{layers:[osm],zoomSnap:.5,preferCanvas:false});
  /* Fond animé (classe .ld) jusqu'à l'arrivée des premières tuiles ; « Sans fond » ou un réseau lent ne le laissent pas tourner indéfiniment. */
  const mapEl=$("#cmap"),tilesDone=()=>mapEl.classList.remove("ld");
  mapEl.classList.add("ld");osm.once("load",tilesDone);LMAP.once("baselayerchange",tilesDone);setTimeout(tilesDone,10000);
@@ -73,7 +73,15 @@ function cartoBuild(gj){
  LMAP.on("zoomend",lab);
  $("#cd").oninput=$("#cq").oninput=()=>carto().catch(()=>{});
  LMAP.setView([36.6,10.7],9);   // Nabeul, en attendant l'ajustement sur les ZDA affichées
- setTimeout(()=>{LMAP.invalidateSize();lab()},0)}
+ if(window.ResizeObserver){CRO=new ResizeObserver(()=>{if(LMAP)LMAP.invalidateSize({pan:false})});CRO.observe(mapEl)}
+ setTimeout(()=>{LMAP&&LMAP.invalidateSize();lab()},0);
+ setTimeout(()=>{LMAP&&LMAP.invalidateSize()},600)}   // après l'animation d'apparition de la vue
+
+/* Leaflet attend des coordonnées WGS84 [longitude, latitude]. Des coordonnées projetées (UTM, Lambert…) ou une autre référence
+   placeraient les formes au mauvais endroit : on le signale au lieu de laisser la carte décalée sans explication. */
+function badCoords(gj){
+ const xy=c=>{while(Array.isArray(c)&&Array.isArray(c[0]))c=c[0];return Array.isArray(c)?c:null};
+ return (gj.features||[]).filter(f=>{const p=xy(f.geometry&&f.geometry.coordinates);return p&&(Math.abs(p[0])>180||Math.abs(p[1])>90)}).length}
 
 function cartoDraw(gj){
  if(!$("#cmap")||!LMAP){cartoBuild(gj)}
@@ -91,7 +99,7 @@ function cartoDraw(gj){
   }else if(LGEO.hasLayer(l))LGEO.removeLayer(l)});
  /* ZDA du périmètre sans géographie : signalées, pour repérer les données manquantes dans la base. */
  Object.values(M.zd).forEach(z=>{if((!fd||z.dnom==fd)&&(!q||`${z.code} ${z.snom}`.toLowerCase().includes(q))&&!LAY[String(z.code)])nz++});
- $("#cinfo").textContent=`${vis.length} ZDA sur la carte · ${fmt(sr)} / ${fmt(sp)} entretiens approuvés (${pc(sr,sp).toFixed(1)} %)`+(nz?` · ${nz} ZDA sans géographie`:"");
+ $("#cinfo").textContent=`${vis.length} ZDA sur la carte · ${fmt(sr)} / ${fmt(sp)} entretiens approuvés (${pc(sr,sp).toFixed(1)} %)`+(nz?` · ${nz} ZDA sans géographie`:"")+(badCoords(gj)?` · ⚠ ${badCoords(gj)} géométrie(s) hors WGS84 (EPSG:4326) : elles seront mal placées`:"");
  $("#clg").innerHTML=BINS.map((b,i)=>`<span class="lgi"><i style="background:${bcol(i)}"></i>${b[0]}</span>`).join("");
  const key=fd+"|"+q;
  if(key!==cartoKey){   // le cadrage ne change que si le filtre change : une mise à jour temps réel ne déplace jamais la carte
@@ -112,5 +120,6 @@ function carto(){
 
 /* Fin de session : la carte et les géométries (données réservées) sont effacées. */
 function cartoReset(){
+ if(CRO){CRO.disconnect();CRO=null}
  if(LMAP){LMAP.remove();LMAP=LGEO=null}
  LAY={};CARTO=cartoP=null;CST={};cartoKey=null;cartoQ=Promise.resolve()}
