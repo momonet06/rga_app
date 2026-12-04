@@ -6,7 +6,7 @@
    - « Entretiens approuvés » = somme de `nbre_Entretien` du suivi pour la ZDA ; avancement = approuvés / prévu (`expl`), plafonné à 100 %,
      exactement comme le tableau de bord. */
 const LABEL_ZOOM=12;   // en dessous de ce zoom, les étiquettes permanentes sont masquées (le survol et le clic donnent le détail)
-let LMAP,LGEO,LAY={},CARTO,cartoP,leafLoad,cartoQ=Promise.resolve(),CST={},cartoKey=null,CRO=null;
+let LMAP,LGEO,LAY={},CARTO,cartoP,leafLoad,cartoQ=Promise.resolve(),CST={},cartoKey=null,CRO=null,VIS=[],USER=false;
 
 function ensureLeaflet(){
  if(window.L)return Promise.resolve();
@@ -51,6 +51,16 @@ function tips(){
   if(l.getTooltip())l.setTooltipContent(label(code));
   else l.bindTooltip(label(code),{permanent:true,direction:"center",className:"zl"})})}
 
+/* Cadre la carte sur les ZDA affichées (pour un superviseur : les siennes, le serveur n'envoie que celles-là), sans animation.
+   Refait tant que l'utilisateur n'a pas touché la carte : la taille du conteneur peut encore bouger juste après l'affichage
+   (animation de la vue, barre d'adresse mobile), et un cadrage calculé trop tôt donnerait un zoom faux. */
+function fitVis(){
+ if(!LMAP||!VIS.length)return;
+ const b=L.featureGroup(VIS).getBounds();if(!b.isValid())return;
+ LMAP.invalidateSize({pan:false});
+ LMAP.fitBounds(b,{padding:[24,24],maxZoom:16,animate:false})}
+const refit=()=>{if(!USER)fitVis()};
+
 function cartoBuild(gj){
  const el=$("#v-carto");
  el.innerHTML=`<div class="tools"><label>Délégation<select id="cd"></select></label><label>Recherche<input id="cq" placeholder="N° de ZDA, secteur…"></label><span id="cinfo" style="color:var(--mu)"></span></div>`+
@@ -73,9 +83,10 @@ function cartoBuild(gj){
  LMAP.on("zoomend",lab);
  $("#cd").oninput=$("#cq").oninput=()=>carto().catch(()=>{});
  LMAP.setView([36.6,10.7],9);   // Nabeul, en attendant l'ajustement sur les ZDA affichées
- if(window.ResizeObserver){CRO=new ResizeObserver(()=>{if(LMAP)LMAP.invalidateSize({pan:false})});CRO.observe(mapEl)}
- setTimeout(()=>{LMAP&&LMAP.invalidateSize();lab()},0);
- setTimeout(()=>{LMAP&&LMAP.invalidateSize()},600)}   // après l'animation d'apparition de la vue
+ ["pointerdown","wheel","keydown","touchstart"].forEach(e=>mapEl.addEventListener(e,()=>{USER=true},{passive:true}));   // l'utilisateur a pris la main : on ne recadre plus
+ if(window.ResizeObserver){CRO=new ResizeObserver(()=>{if(!LMAP)return;LMAP.invalidateSize({pan:false});refit()});CRO.observe(mapEl)}
+ setTimeout(()=>{LMAP&&LMAP.invalidateSize();lab();refit()},0);
+ setTimeout(()=>{LMAP&&refit()},600)}   // après l'animation d'apparition de la vue
 
 /* Leaflet attend des coordonnées WGS84 [longitude, latitude]. Des coordonnées projetées (UTM, Lambert…) ou une autre référence
    placeraient les formes au mauvais endroit : on le signale au lieu de laisser la carte décalée sans explication. */
@@ -103,8 +114,8 @@ function cartoDraw(gj){
  $("#clg").innerHTML=BINS.map((b,i)=>`<span class="lgi"><i style="background:${bcol(i)}"></i>${b[0]}</span>`).join("");
  const key=fd+"|"+q;
  if(key!==cartoKey){   // le cadrage ne change que si le filtre change : une mise à jour temps réel ne déplace jamais la carte
-  cartoKey=key;
-  if(vis.length)LMAP.fitBounds(L.featureGroup(vis).getBounds(),{padding:[24,24],maxZoom:16})}
+  cartoKey=key;USER=false;VIS=vis;fitVis()}
+ VIS=vis;
  tips();LMAP.invalidateSize()}
 
 /* Les appels sont mis en file : un rafraîchissement temps réel pendant le premier chargement ne construit jamais la carte deux fois. */
@@ -122,4 +133,4 @@ function carto(){
 function cartoReset(){
  if(CRO){CRO.disconnect();CRO=null}
  if(LMAP){LMAP.remove();LMAP=LGEO=null}
- LAY={};CARTO=cartoP=null;CST={};cartoKey=null;cartoQ=Promise.resolve()}
+ LAY={};CARTO=cartoP=null;CST={};cartoKey=null;VIS=[];USER=false;cartoQ=Promise.resolve()}
