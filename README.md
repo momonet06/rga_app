@@ -164,3 +164,7 @@ Dans la vue *Affectations*, « + Ajouter » propose, une fois le secteur choisi,
 pour le même superviseur et la même date. Les ZDA déjà affectées sont signalées (« déjà affectée : … ») mais restent sélectionnables. La modification d'une ligne existante reste un formulaire simple (une seule ZDA).
 Côté serveur : `POST /api/affectation/multi` (`{Jour, Delegation, Secteur, Supervisor, zda:[…]}`, 200 ZDA maximum, administrateur uniquement), mêmes règles qu'une affectation simple, la ZDA devant en plus exister
 dans le référentiel et n'être pas répétée ; **tout ou rien** (rien n'est écrit si une seule ZDA est invalide). Le compteur de révision est incrémenté une seule fois.
+
+## Cache de `/api/data`
+
+La réponse JSON est gardée en mémoire par révision des données et par périmètre (administrateur ou superviseur), pour que les rechargements simultanés qui suivent une écriture ne relisent pas MongoDB à chaque fois. Toute écriture de l'application change la révision. Une modification **faite à la main** dans MongoDB (référentiel) apparaît au plus tard après 60 s ; `scripts/migrate_to_mongo.py` change la révision lui-même. Le cache est propre à chaque processus gunicorn.

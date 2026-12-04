@@ -26,7 +26,7 @@ const Live=(()=>{
   render();
   const restore=()=>{                                                 // tableaux : la recherche, le focus et le défilement sont conservés
    const q2=grid?$("#q-"+V):null;
-   if(qs&&q2){q2.value=qs.v;q2.oninput&&q2.oninput();if(qs.focus){q2.focus();try{q2.setSelectionRange(qs.a,qs.b)}catch(e){}}}
+   if(qs&&q2){q2.value=qs.v;(q2.applyNow||q2.oninput)&&(q2.applyNow||q2.oninput)();if(qs.focus){q2.focus();try{q2.setSelectionRange(qs.a,qs.b)}catch(e){}}}
    const tw2=grid?document.querySelector("#v-"+V+" .tw"):null;if(tw2)tw2.scrollTop=ts;
    scrollTo(0,sy)};
   restore();                                                          // tout de suite (pas de scintillement), puis après le rendu asynchrone du tableau de bord

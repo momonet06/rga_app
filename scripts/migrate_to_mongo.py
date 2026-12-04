@@ -76,6 +76,7 @@ if __name__ == "__main__":
         for k in data: db[k].drop()
     for k, rows in data.items():
         if rows: db[k].insert_many(rows, ordered=True)     # l'ordre d'insertion = ordre des lignes Excel
+    db.meta.update_one({"_id": "rev"}, {"$inc": {"n": 1}}, upsert=True)   # invalide les caches de l'application et recharge les navigateurs
     # verification
     for k, rows in data.items():
         n = db[k].count_documents({})

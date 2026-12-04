@@ -390,6 +390,33 @@ class RightsTests(Base):
     def test_normal_account_is_not_forced_to_change(self):
         self.assertFalse(self.login(self.app.test_client(), "S01", "passe-ali-123").get_json()["must_change"])
 
+    def test_data_payload_is_cached_per_revision_and_scope(self):
+        from rga.routes import data_routes
+        adm = self.app.test_client()
+        self.login(adm)
+        with mock.patch.object(data_routes, "read_rows", wraps=data_routes.read_rows) as rr:
+            a1 = adm.get("/api/data").get_json()
+            adm.get("/api/data")
+            adm.get("/api/data")
+            self.assertEqual(rr.call_count, 2)                 # 2 collections lues une seule fois pour 3 requêtes
+            s1 = self.sup.get("/api/data").get_json()          # autre périmètre : pas de fuite depuis le cache de l'admin
+            self.assertEqual(rr.call_count, 4)
+        self.assertEqual(len(a1["ref"]["supervisors"]), 2)
+        self.assertEqual([x["code"] for x in s1["ref"]["supervisors"]], ["S01"])
+        r = self.sup.post("/api/suivi", json=self.row())       # écriture : la révision change, le cache est contourné
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(adm.get("/api/data").get_json()["suivi"]), 1)
+        self.assertEqual(len(self.sup.get("/api/data").get_json()["suivi"]), 1)
+
+    def test_payload_cache_expires(self):
+        from rga.cache import PayloadCache
+        c = PayloadCache(ttl=60)
+        with mock.patch("time.monotonic", return_value=100.0):
+            c.put("k", b"v")
+            self.assertEqual(c.get("k"), b"v")
+        with mock.patch("time.monotonic", return_value=161.0):
+            self.assertIsNone(c.get("k"))
+
 
 class AdminTests(Base):
     def test_export_xlsx_and_users(self):

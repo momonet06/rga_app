@@ -8,7 +8,7 @@ function grid(n){const rows=[...D[n]].reverse(),idx=rows.map(r=>JSON.stringify(r
   $("#c-"+n).textContent=L.length>sh.length?`${sh.length} affichée(s) sur ${fmt(L.length)}`:`${L.length} ligne(s)`;
   const m=$("#m-"+n);m.innerHTML=L.length>sh.length?`<button class=btn>Afficher plus</button>`:"";
   const mb=m.querySelector("button");if(mb)mb.onclick=()=>{lim+=PAGE;body()}};
- $("#q-"+n).oninput=debounce(()=>{lim=PAGE;body()},150);body()}
+ const qi=$("#q-"+n);qi.applyNow=()=>{lim=PAGE;body()};qi.oninput=debounce(qi.applyNow,150);body()}
 const opt=(a,v)=>a.map(x=>`<option ${x==v?"selected":""}>${esc(x)}</option>`).join("");
 function openForm(n,id){let LN=[],IL=[];const multi=n=="suivi"&&!id,mz=n=="affectation"&&!id,r=id?D[n].find(x=>x.id==id):{},d=D.ref,dl=n=="suivi"?[...new Set(D.affectation.filter(a=>M.zd[a.ZDA]).map(a=>M.zd[a.ZDA].dnom))]:d.delegations.map(x=>x.nom);if(!dl.length){alert("Aucune ZDA dans la liste des affectations : ajoutez d’abord une affectation.");return}const dn=dl.includes(r.Delegation)?r.Delegation:dl[0],dcode=Object.keys(M.dn).find(k=>M.dn[k]==dn);
  const sects=()=>d.sectors.filter(s=>s.deleg==dcode);

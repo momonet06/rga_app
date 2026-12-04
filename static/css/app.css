@@ -12,11 +12,10 @@
 
   /* Accents */
   --ac:  #1B7F4C;   /* ~5.2:1 sur blanc (AA) */
-  --ac2: #9A6700;   /* ~5.1:1 sur blanc (AA) */
   --rd:  #B83227;   /* ~6:1 sur blanc (AA) */
   --on-ac:#FFFFFF;  /* texte sur fond accent (boutons) */
+  --av:  #B45309;   /* fond de l'avatar : 5,0:1 avec le texte blanc (AA) */
   --ac-soft:#E3F1E9; 
-  --on-ac2:#FFFFFF; 
   --hover:#F6F8F5;
   --c2:#D99A1E; 
   --c3:#2F6F9F; 
@@ -34,11 +33,9 @@
     --tx:  #E8EFE8;  /* ~14:1 sur la carte */
     --mu:  #9BAA9E;  /* ~6:1 */
     --ac:  #4FC084;  /* ~7:1 */
-    --ac2: #E8B84A;
     --rd:  #F07178;
     --on-ac:#0B1A10;
    --ac-soft:#22372A; 
-   --on-ac2:#1A1300; 
    --hover:#223027;
    --c2:#E8B84A; 
    --c3:#6FB1DC; 
@@ -93,6 +90,10 @@ canvas{max-height:280px}
 label{display:flex;flex-direction:column;font-size:12px;font-weight:600;color:var(--mu);gap:4px}
 input,select{padding:8px 10px;border:1px solid var(--bd);border-radius:8px;background:var(--card);color:var(--tx);font:inherit;font-weight:400;transition:border-color .15s,box-shadow .15s}
 input:focus,select:focus{outline:0;border-color:var(--ac);box-shadow:0 0 0 3px var(--ac-soft)}
+/* Contraste élevé (Windows) : les ombres sont supprimées, on rétablit un vrai contour */
+@media(forced-colors:active){input:focus,select:focus,textarea:focus{outline:2px solid Highlight;outline-offset:2px}}
+/* iOS Safari zoome sur tout champ dont le texte fait moins de 16 px : on les passe à 16 px sur mobile et écrans tactiles */
+@media(max-width:640px),(pointer:coarse){input,select,textarea{font-size:16px}}
 
 /* Tableaux */
 table{width:100%;border-collapse:collapse}
@@ -149,13 +150,13 @@ dialog form{display:grid;gap:12px}
   width:30px;
   height:30px;
   border-radius:50%;
-  background:#c2600a;
+  background:var(--av);
   color:#FFFFFF;
   display:grid;
   place-items:center;
   font-weight:700;
   font-size:12px;
-  box-shadow:0 0 0 2px var(--card), 0 0 0 3px #c2600a;
+  box-shadow:0 0 0 2px var(--card), 0 0 0 3px var(--av);
 }
 .un{display:flex;flex-direction:column;text-align:left;line-height:1.15}.un b{font-size:13px}.un small{color:var(--mu);font-size:11px}
 .umenu{display:none;position:absolute;right:0;top:calc(100% + 8px);min-width:230px;transform-origin:top right;background:var(--card);border:1px solid var(--bd);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.2);padding:6px;z-index:50}
@@ -198,7 +199,6 @@ dialog form{display:grid;gap:12px}
 
 /* Ajouts */
 [hidden]{display:none!important}
-.sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .about{margin-top:16px;padding:0 4px;color:var(--mu);font-size:14px}
 .about h2{font-size:15px;margin:0 0 8px;color:var(--tx)}
 .about p{margin:0 0 8px}

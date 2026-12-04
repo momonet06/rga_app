@@ -1,7 +1,7 @@
 """Lecture du tableau de bord et CRUD des collections `suivi` et `affectation`."""
 from bson import ObjectId
 from bson.errors import InvalidId
-from flask import Blueprint, abort, jsonify, session
+from flask import Blueprint, abort, current_app, jsonify, session
 from pymongo import ASCENDING
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 
@@ -67,6 +67,17 @@ def guard(name, rid=None):
 @auth
 def data():
     version = rev.current()   # lu AVANT les données : une écriture survenue entre-temps sera détectée au sondage suivant
+    cache = current_app.extensions["rga.data_cache"]
+    # clé = révision + périmètre : l'administrateur voit tout, chaque superviseur seulement ses données
+    key = (version, "admin" if session.get("role") == "admin" else "sup:" + str(session.get("sup")))
+    hit = cache.get(key)
+    if hit is None:
+        hit = current_app.json.dumps(build_data(version)).encode("utf-8")
+        cache.put(key, hit)
+    return current_app.response_class(hit, mimetype="application/json")
+
+
+def build_data(version):
     ref, aff, suivi = read_ref(), read_rows("affectation"), read_rows("suivi")
     if session.get("role") == "superviseur":      # le superviseur ne voit que son périmètre
         nom, code = session["name"], session["sup"]
@@ -85,7 +96,7 @@ def data():
         ref["zda_par_deleg"] = {c: par_deleg[c] for c in dl}
         ref["supervisors"] = [x for x in ref["supervisors"] if x["code"] == code]
         ref["interviewers"] = [x for x in ref["interviewers"] if x["code_s"] == code]
-    return jsonify(ref=ref, suivi=suivi, affectation=aff, rev=version)
+    return dict(ref=ref, suivi=suivi, affectation=aff, rev=version)
 
 
 @bp.post("/api/suivi/multi")
