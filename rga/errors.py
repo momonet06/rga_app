@@ -2,6 +2,8 @@
 from flask import Response, jsonify, request
 from pymongo.errors import PyMongoError
 
+from .exc import ValidationError
+
 NOT_FOUND_HTML = """<!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>Page introuvable | RGA Nabeul</title>
@@ -32,7 +34,7 @@ def register_errors(app):
     def not_allowed(e):
         return jsonify(error="Méthode non autorisée"), 405
 
-    @app.errorhandler(ValueError)
+    @app.errorhandler(ValidationError)
     def bad(e):
         return jsonify(error=str(e)), 400
 

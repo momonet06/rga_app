@@ -8,6 +8,7 @@ from werkzeug.security import generate_password_hash
 
 from ..auth import admin, set_user_hash
 from ..ctx import cfg, db
+from ..exc import ValidationError
 from .. import clock
 from ..http import body
 from ..validation import SHEETS
@@ -53,10 +54,10 @@ def users_pwd(code):
         return jsonify(error="Superviseur inconnu"), 404
     pw = str(body().get("password") or "").strip()[:256]
     if pw and len(pw) < 8:
-        raise ValueError("8 caractères minimum")
+        raise ValidationError("8 caractères minimum")
     pw = pw or secrets.token_urlsafe(8)
-    set_user_hash(code, generate_password_hash(pw))
-    return jsonify(ok=True, password=pw)
+    set_user_hash(code, generate_password_hash(pw), must_change=True)   # temporaire : à remplacer à la 1re connexion
+    return jsonify(ok=True, password=pw, must_change=True)
 
 
 @bp.delete("/api/users/<code>")

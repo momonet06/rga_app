@@ -43,8 +43,10 @@ class Settings:
         values = read_dotenv(os.path.join(BASE, ".env")) if dotenv else {}
         values.update(os.environ if env is None else env)   # l'environnement l'emporte sur .env
         g = values.get
-        # Production = derrière un proxy HTTPS (Render définit RENDER=true ; Heroku DYNO).
-        self.production = bool(g("DYNO") or g("BEHIND_PROXY") or g("RENDER"))
+        # Sécurisé par défaut : on est en production sauf si DEV=1 est défini explicitement.
+        # (Une détection par variable d'hébergeur échouait « en mode ouvert » sur les autres hébergeurs.)
+        self.dev = str(g("DEV", "")).strip().lower() in ("1", "true", "yes", "on")
+        self.production = not self.dev
         self.password = g("APP_PASSWORD", "")
         self.secret_key = g("SECRET_KEY", "")
         self.admin_login = g("ADMIN_LOGIN", "admin").strip().lower()
@@ -62,7 +64,7 @@ class Settings:
         self._validate()
 
     def _validate(self):
-        if self.production:   # refuse de démarrer en production avec une configuration faible
+        if self.production:   # refuse de démarrer en production avec une configuration faible (définir DEV=1 en local)
             if self.password in ("", "changeme") or len(self.password) < 12:
                 raise RuntimeError("APP_PASSWORD doit etre defini (12 caracteres minimum) en production.")
             if len(self.secret_key) < 32:

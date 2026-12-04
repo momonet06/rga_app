@@ -2,6 +2,7 @@
 /* Noyau : utilitaires, état partagé, appels API, fin de session. */
 const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])),$=s=>document.querySelector(s),fmt=n=>(+n||0).toLocaleString("fr-FR"),pc=(a,b)=>b?Math.min(100,a/b*100):0;
 let D,M,CH={},V="dash",ROLE,ME={};
+const debounce=(f,ms=200)=>{let t;return(...a)=>{clearTimeout(t);t=setTimeout(()=>f(...a),ms)}};   // évite un rendu complet à chaque frappe
 /* Toutes les dates/heures affichées sont en heure de Tunisie (Africa/Tunis, UTC+1), quel que soit le fuseau de l'appareil. */
 const TZ="Africa/Tunis",today=()=>new Date().toLocaleDateString("en-CA",{timeZone:TZ});
 const dlg=$("#dlg");
@@ -9,13 +10,6 @@ let IDLE_S=300;   // durée d'inactivité autorisée (secondes), fournie par le 
 const dur=s=>s%60?`${s} secondes`:`${s/60} minute${s>60?"s":""}`;
 const msgExpired=()=>`Votre session a expiré après ${dur(IDLE_S)} d’inactivité. Veuillez vous reconnecter.`;
 const MSG_INVALID="Votre session n’est plus valide. Veuillez vous reconnecter.";
-//old function
-/*async function api(u,o={}){
- const r=await fetch(u,{credentials:"same-origin",headers:{"Content-Type":"application/json"},...o});
- const j=await r.json().catch(()=>({}));
- if(r.status===401&&u!="/api/login"){endSession(j.expired?"expired":"invalid");throw new Error(j.expired?msgExpired():MSG_INVALID)}
- if(!r.ok)throw new Error(j.error||"Erreur");
- return j}*/
 /* Messages personnalisés : clé = texte exact renvoyé par le serveur (j.error), valeur = texte affiché */
 const ERR_MSG={
  "Inconnu":"Élément introuvable (il a peut-être déjà été supprimé).",
@@ -44,7 +38,7 @@ function show(ok){$("#login").hidden=ok;$("#app").hidden=!ok;FX.screen(ok?$("#ap
 function endSession(reason,silent){
  Idle.stop();Live.stop();stopPresence();cartoReset();
  document.querySelectorAll("dialog[open]").forEach(d=>d.close());
- Object.values(CH).forEach(c=>c&&c.destroy());CH={};D=M=null;ME={};
+ Object.values(CH).forEach(c=>c&&c.destroy());CH={};D=M=null;ME={};ZCTX=null;
  ["kpis","tdel","tzda","fd","cpres","csup"].forEach(i=>$("#"+i).innerHTML="");
  ["carto","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).innerHTML="");
  $("#err").textContent="";

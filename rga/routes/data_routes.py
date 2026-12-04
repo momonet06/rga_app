@@ -11,6 +11,7 @@ from collections import Counter
 from .. import rev
 from ..auth import auth, mine
 from ..ctx import db
+from ..exc import ValidationError
 from ..http import body
 from ..validation import DUP_MSG, SHEETS, check_suivi, check_unique_suivi, clean, to_doc
 
@@ -97,21 +98,21 @@ def add_multi():
     d = body()
     lignes = d.get("lignes")
     if not isinstance(lignes, list) or not 1 <= len(lignes) <= MAX_MULTI:
-        raise ValueError(f"Saisissez entre 1 et {MAX_MULTI} enquêteurs")
+        raise ValidationError(f"Saisissez entre 1 et {MAX_MULTI} enquêteurs")
     guard("suivi")
     docs, vus = [], set()
     for k, l in enumerate(lignes, 1):
         if not isinstance(l, dict):
-            raise ValueError(f"Ligne {k} : champs invalides ou manquants")
+            raise ValidationError(f"Ligne {k} : champs invalides ou manquants")
         try:
             vals = clean("suivi", {"date_jour": d.get("date_jour"), "Delegation": d.get("Delegation"), "ZDA": d.get("ZDA"),
                                    "Interviewer": l.get("Interviewer"), "nbre_Entretien": l.get("nbre_Entretien")})
             check_suivi(vals, mine())
             check_unique_suivi(vals)   # une seule saisie par enquêteur, date et ZDA
-        except ValueError as e:
-            raise ValueError(f"Ligne {k} : {e}")
+        except ValidationError as e:
+            raise ValidationError(f"Ligne {k} : {e}")
         if vals[3].lower() in vus:
-            raise ValueError(f"Ligne {k} : enquêteur en double ({vals[3]})")
+            raise ValidationError(f"Ligne {k} : enquêteur en double ({vals[3]})")
         vus.add(vals[3].lower())
         docs.append(to_doc("suivi", vals))
     try:
@@ -123,7 +124,7 @@ def add_multi():
         if faites:
             db.suivi.delete_many({"_id": {"$in": faites}})
         if any(w.get("code") == 11000 for w in e.details.get("writeErrors", [])):
-            raise ValueError("Une saisie existe déjà pour l’un de ces enquêteurs à cette date et pour cette ZDA")
+            raise ValidationError("Une saisie existe déjà pour l’un de ces enquêteurs à cette date et pour cette ZDA")
         raise
     rev.bump()
     return jsonify(ok=True, n=len(docs))
@@ -141,18 +142,18 @@ def add_affectation_multi():
     d = body()
     zs = d.get("zda")
     if not isinstance(zs, list) or not 1 <= len(zs) <= MAX_ZDA:
-        raise ValueError(f"Sélectionnez entre 1 et {MAX_ZDA} ZDA")
+        raise ValidationError(f"Sélectionnez entre 1 et {MAX_ZDA} ZDA")
     docs, vus = [], set()
     for z in zs:
         try:
             vals = clean("affectation", {"Jour": d.get("Jour"), "Delegation": d.get("Delegation"), "Secteur": d.get("Secteur"),
                                          "ZDA": z, "Supervisor": d.get("Supervisor")})
-        except ValueError as e:
-            raise ValueError(f"ZDA {z} : {e}")
+        except ValidationError as e:
+            raise ValidationError(f"ZDA {z} : {e}")
         if vals[3] in vus:
-            raise ValueError(f"ZDA {vals[3]} en double")
+            raise ValidationError(f"ZDA {vals[3]} en double")
         if not db.zda.count_documents({"code": vals[3]}, limit=1):
-            raise ValueError(f"ZDA {vals[3]} inconnue")
+            raise ValidationError(f"ZDA {vals[3]} inconnue")
         vus.add(vals[3])
         docs.append(to_doc("affectation", vals))
     db.affectation.insert_many(docs)
@@ -173,7 +174,7 @@ def add(name):
     try:
         res = db[name].insert_one(to_doc(name, vals))
     except DuplicateKeyError:   # saisie concurrente (index unique du suivi)
-        raise ValueError(DUP_MSG.format(vals[3]))
+        raise ValidationError(DUP_MSG.format(vals[3]))
     rev.bump()
     return jsonify(ok=True, id=str(res.inserted_id))
 
@@ -192,7 +193,7 @@ def edit(name, rid):
     try:
         matched = db[name].update_one({"_id": oid}, {"$set": to_doc(name, vals)}).matched_count
     except DuplicateKeyError:
-        raise ValueError(DUP_MSG.format(vals[3]))
+        raise ValidationError(DUP_MSG.format(vals[3]))
     if not matched:
         return jsonify(error="Inconnu"), 404
     rev.bump()

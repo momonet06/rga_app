@@ -22,7 +22,7 @@ from werkzeug.security import generate_password_hash
 from rga import clock, create_app
 from rga.config import Settings, read_dotenv
 
-ENV = {"APP_PASSWORD": "motdepasse-admin-12", "SECRET_KEY": "k" * 40, "PUBLIC_URL": "https://exemple.test"}
+ENV = {"DEV": "1", "APP_PASSWORD": "motdepasse-admin-12", "SECRET_KEY": "k" * 40, "PUBLIC_URL": "https://exemple.test"}
 JSON = {"Content-Type": "application/json"}
 
 
@@ -134,6 +134,40 @@ class SessionTests(Base):
         self.assertIn("Retry-After", r.headers)
         self.t += 301
         self.assertEqual(self.login().status_code, 200)
+
+    def test_throttle_not_bypassed_by_valid_login_of_another_account(self):
+        # avant : 4 essais sur admin + une connexion valide d'un autre compte remettaient le compteur à zéro
+        for _ in range(4):
+            self.assertEqual(self.login(pw="x").status_code, 401)
+        self.assertEqual(self.login(login="S01", pw="passe-ali-123").status_code, 200)   # ne doit rien remettre à zéro
+        self.assertEqual(self.login(pw="x").status_code, 401)                            # 5e échec sur (ip, admin)
+        self.assertEqual(self.login(pw="x").status_code, 429)                            # verrouillé
+        self.assertEqual(self.login().status_code, 429)                                  # même avec le bon mot de passe
+        self.assertEqual(self.login(login="S02", pw="passe-sami-123").status_code, 200)  # les autres comptes restent utilisables
+
+    def test_account_lock_across_ips(self):
+        for i in range(20):
+            c = self.app.test_client()
+            r = c.post("/api/login", json={"login": "admin", "password": "x"}, environ_overrides={"REMOTE_ADDR": f"10.0.0.{i}"})
+            self.assertEqual(r.status_code, 401)
+        c = self.app.test_client()
+        r = c.post("/api/login", json={"login": "admin", "password": "motdepasse-admin-12"},
+                   environ_overrides={"REMOTE_ADDR": "10.9.9.9"})
+        self.assertEqual(r.status_code, 429)   # verrou du compte, même depuis une IP neuve
+
+    def test_failed_login_does_not_sleep(self):
+        with mock.patch("time.sleep") as sl:
+            self.login(pw="x")
+        sl.assert_not_called()
+
+    def test_unexpected_valueerror_is_not_leaked(self):
+        @self.app.get("/api/_boom")
+        def boom():
+            raise ValueError("détail interne secret")
+        self.app.config["PROPAGATE_EXCEPTIONS"] = False
+        r = self.c.get("/api/_boom")
+        self.assertEqual(r.status_code, 500)
+        self.assertNotIn("secret", r.get_data(as_text=True))
 
     def test_session_cookie_does_not_leak_password_hash(self):
         self.login(login="S01", pw="passe-ali-123")
@@ -333,6 +367,28 @@ class RightsTests(Base):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.sup.get("/api/data").status_code, 401)
         self.assertEqual(adm.delete("/api/users/S02", headers=JSON).status_code, 200)
+
+    def test_temporary_password_must_be_changed_before_anything_else(self):
+        adm = self.app.test_client()
+        self.login(adm)
+        r = adm.post("/api/users/S01/password", json={"password": "temporaire-12"})
+        self.assertTrue(r.get_json()["must_change"])
+        c = self.app.test_client()
+        j = self.login(c, "S01", "temporaire-12").get_json()
+        self.assertTrue(j["must_change"])
+        r = c.get("/api/data")                                            # bloqué côté serveur
+        self.assertEqual((r.status_code, r.get_json().get("must_change")), (403, True))
+        self.assertEqual(c.post("/api/suivi", json=self.row()).status_code, 403)
+        self.assertEqual(c.post("/api/ping", json={}).status_code, 200)   # le sondage de session reste permis
+        r = c.post("/api/profile/password", json={"current": "temporaire-12", "new": "mon-vrai-passe-9"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(c.get("/api/data").status_code, 200)             # débloqué sans se reconnecter
+        self.assertFalse(c.get("/api/session").get_json()["must_change"])
+        j = self.login(self.app.test_client(), "S01", "mon-vrai-passe-9").get_json()
+        self.assertFalse(j["must_change"])
+
+    def test_normal_account_is_not_forced_to_change(self):
+        self.assertFalse(self.login(self.app.test_client(), "S01", "passe-ali-123").get_json()["must_change"])
 
 
 class AdminTests(Base):
@@ -642,7 +698,7 @@ class ProductionTests(unittest.TestCase):
     def setUp(self):
         mock.patch.object(clock, "now", lambda: 1_000_000.0).start()
         self.addCleanup(mock.patch.stopall)
-        self.app = create_app(dict(ENV, RENDER="true", MONGO_URI="mongodb://x"), dotenv=False)
+        self.app = create_app(dict(ENV, DEV="", MONGO_URI="mongodb://x"), dotenv=False)
         self.c = self.app.test_client()
 
     def test_https_redirect_and_hsts(self):
@@ -663,18 +719,25 @@ class ProductionTests(unittest.TestCase):
             self.assertIn(flag, cookie)
         self.assertNotIn("Domain", cookie)
 
-
 class ConfigTests(unittest.TestCase):
     def test_production_refuses_weak_config(self):
         with self.assertRaises(RuntimeError):
-            Settings({"RENDER": "true", "APP_PASSWORD": "court", "SECRET_KEY": "k" * 40, "MONGO_URI": "x"}, dotenv=False)
+            Settings({"APP_PASSWORD": "court", "SECRET_KEY": "k" * 40, "MONGO_URI": "x"}, dotenv=False)
         with self.assertRaises(RuntimeError):
-            Settings({"RENDER": "true", "APP_PASSWORD": "x" * 12, "SECRET_KEY": "court", "MONGO_URI": "x"}, dotenv=False)
+            Settings({"APP_PASSWORD": "x" * 12, "SECRET_KEY": "court", "MONGO_URI": "x"}, dotenv=False)
         with self.assertRaises(RuntimeError):
-            Settings({"RENDER": "true", "APP_PASSWORD": "x" * 12, "SECRET_KEY": "k" * 40}, dotenv=False)
+            Settings({"APP_PASSWORD": "x" * 12, "SECRET_KEY": "k" * 40}, dotenv=False)
+
+    def test_secure_by_default_without_dev_flag(self):
+        # sans DEV=1, quel que soit l'hébergeur : refus de démarrer sans configuration forte
+        with self.assertRaises(RuntimeError):
+            Settings({}, dotenv=False)
+        with self.assertRaises(RuntimeError):
+            Settings({"APP_PASSWORD": "changeme", "SECRET_KEY": "k" * 40, "MONGO_URI": "x"}, dotenv=False)
+        self.assertTrue(Settings({"APP_PASSWORD": "x" * 12, "SECRET_KEY": "k" * 40, "MONGO_URI": "x"}, dotenv=False).production)
 
     def test_dev_defaults(self):
-        s = Settings({}, dotenv=False)
+        s = Settings({"DEV": "1"}, dotenv=False)
         self.assertFalse(s.production)
         self.assertEqual((s.idle_seconds, s.mongo_uri), (300, "mongodb://localhost:27017"))
 

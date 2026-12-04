@@ -10,5 +10,44 @@ async function chPw(){const m=$("#pfm"),c=$("#pf0").value,n=$("#pf1").value;m.st
  try{await api("/api/profile/password",{method:"POST",body:JSON.stringify({current:c,new:n})});["pf0","pf1","pf2"].forEach(i=>$("#"+i).value="");m.style.color="var(--ac)";m.textContent="Mot de passe modifié ✔"}catch(e){m.textContent=e.message}}
 async function comptes(){const el=$("#v-comptes");try{const U=await api("/api/users");
  el.innerHTML=`<div class=card><h3>Gestion des Comptes</h3><p style="color:var(--mu)">Comptes des Superviseurs. <i>Identifiant= Code Superviseur (S01,S02...).</i></p><div class=tw><table><tr><th>Identifiant<th>Superviseur<th>Compte<th></tr>${U.map(u=>`<tr><td>${esc(u.code)}<td>${esc(u.nom)}<td>${u.actif?'<span class="tag t1">Actif</span>':'<span class=tag>Non créé</span>'}<td style="white-space:nowrap"><button class=btn data-c="${esc(u.code)}" data-act="setpw">${u.actif?"Réinitialiser":"Créer"}</button> ${u.actif?`<button class="btn d" data-c="${esc(u.code)}" data-act="offpw">Désactiver</button>`:""}`).join("")}</table></div></div>`}catch(e){el.textContent=e.message}}
-async function setPw(c){const p=prompt("Mot de passe (8 caractères min.). Laisser vide pour en générer un :");if(p===null)return;try{const r=await api(`/api/users/${encodeURIComponent(c)}/password`,{method:"POST",body:JSON.stringify({password:p})});alert(`Identifiant : ${c}\nMot de passe : ${r.password}\n\nNotez-le : il ne sera plus affiché.`);comptes()}catch(e){alert(e.message)}}
+/* Boîte de dialogue des mots de passe (remplace prompt()/alert()) : saisie masquée, mot de passe généré affiché avec un bouton « Copier ». */
+const pwBox=html=>{const d=$("#pwdlg");d.innerHTML=`<form method="dialog" id="pwf">${html}</form>`;if(!d.open)d.showModal();return d},
+ pwErr=m=>`<p id="pwe" role="alert" style="color:var(--rd);margin:0">${esc(m||"")}</p>`;
+function setPw(c){
+ const d=pwBox(`<h3 id="pwt">Mot de passe de ${esc(c)}</h3>
+  <p style="margin:0;color:var(--mu)">Laissez vide pour en générer un automatiquement. Ce mot de passe est temporaire : l’utilisateur devra le remplacer dès sa première connexion.</p>
+  <label>Mot de passe temporaire (facultatif, 8 caractères min.)<input type="password" id="sp1" autocomplete="new-password"></label>${pwErr()}
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn" data-act="pwclose">Annuler</button><button class="btn p">Valider</button></div>`);
+ d.oncancel=null;
+ $("#pwf").onsubmit=async e=>{e.preventDefault();const sb=e.target.querySelector(".p");sb.disabled=true;
+  try{const r=await api(`/api/users/${encodeURIComponent(c)}/password`,{method:"POST",body:JSON.stringify({password:$("#sp1").value})});pwShow(c,r.password);comptes()}
+  catch(x){$("#pwe").textContent=x.message;sb.disabled=false;FX.shake(d)}}}
+function pwShow(c,p){
+ pwBox(`<h3 id="pwt">Mot de passe créé</h3>
+  <label>Identifiant<input id="rv0" readonly value="${esc(c)}"></label>
+  <label>Mot de passe temporaire<input id="rv1" readonly value="${esc(p)}" autocomplete="off" spellcheck="false"></label>
+  <p style="margin:0;color:var(--mu)">Notez-le ou copiez-le maintenant : il ne sera plus affiché. L’utilisateur devra le remplacer à sa première connexion.</p>
+  <p id="pwc" role="status" style="margin:0;color:var(--ac)"></p>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn" data-act="pwcopy">Copier</button><button type="button" class="btn p" data-act="pwclose">Fermer</button></div>`);
+ $("#rv1").select()}
+async function pwCopy(){
+ const i=$("#rv1"),m=$("#pwc");
+ try{await navigator.clipboard.writeText(i.value);m.textContent="Mot de passe copié ✔"}
+ catch(e){i.focus();i.select();m.textContent=document.execCommand&&document.execCommand("copy")?"Mot de passe copié ✔":"Sélectionné : faites Ctrl+C pour le copier."}}
+/* Mot de passe temporaire : le superviseur doit le remplacer avant d'accéder aux données (le serveur le impose aussi). */
+function forcePw(done){
+ const d=pwBox(`<h3 id="pwt">Choisissez votre mot de passe</h3>
+  <p style="margin:0;color:var(--mu)">Votre mot de passe est temporaire. Pour continuer, définissez un mot de passe personnel (8 caractères minimum).</p>
+  <label>Mot de passe temporaire<input type="password" id="fp0" autocomplete="current-password" required></label>
+  <label>Nouveau mot de passe<input type="password" id="fp1" autocomplete="new-password" minlength="8" required></label>
+  <label>Confirmer le nouveau mot de passe<input type="password" id="fp2" autocomplete="new-password" required></label>${pwErr()}
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button type="button" class="btn" data-act="idle-out">Se déconnecter</button><button class="btn p">Enregistrer</button></div>`);
+ d.oncancel=e=>e.preventDefault();   // Échap ne contourne pas le changement obligatoire
+ $("#fp0").focus();
+ $("#pwf").onsubmit=async e=>{e.preventDefault();const m=$("#pwe"),sb=e.target.querySelector(".p");
+  if($("#fp1").value!=$("#fp2").value){m.textContent="La confirmation ne correspond pas";return}
+  sb.disabled=true;
+  try{await api("/api/profile/password",{method:"POST",body:JSON.stringify({current:$("#fp0").value,new:$("#fp1").value})});
+   d.oncancel=null;d.close();d.innerHTML="";done()}
+  catch(x){m.textContent=x.message;sb.disabled=false;FX.shake(d)}}}
 async function offPw(c){if(!confirm("Désactiver ce compte ?"))return;try{await api(`/api/users/${encodeURIComponent(c)}`,{method:"DELETE"});comptes()}catch(e){alert(e.message)}}

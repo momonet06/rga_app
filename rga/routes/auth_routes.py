@@ -1,6 +1,4 @@
 """Connexion, déconnexion, état de session, maintien d'activité, changement de mot de passe."""
-import time
-
 from flask import Blueprint, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -21,15 +19,21 @@ def too_many(wait):
     return r
 
 
+ACCOUNT_MAX_FAILS = 20   # échecs cumulés sur un même identifiant, toutes IP confondues (verrou par compte)
+IP_MAX_FAILS = 30        # échecs cumulés depuis une même IP, tous identifiants confondus
+
+
 @bp.post("/api/login")
 def login():
     ip = request.remote_addr or "?"
-    wait = throttle.retry_after(ip)
-    if wait > 0:
-        return too_many(wait)
     d = body()
     ident, pw = str(d.get("login", "")).strip()[:64], str(d.get("password", ""))[:256]
-    ok, role, name, sup, pw_hash = False, None, None, None, None
+    # trois clés : (ip, identifiant), identifiant seul (verrou du compte) et ip seule (pulvérisation de mots de passe)
+    k_pair, k_acct, k_ip = ("login", ip, ident.lower()), ("acct", ident.lower()), ("ip", ip)
+    wait = throttle.retry_after(k_pair, k_acct, k_ip)
+    if wait > 0:
+        return too_many(wait)
+    ok, role, name, sup, pw_hash, must = False, None, None, None, None, False
     if ident.lower() == cfg.admin_login:
         ok = check_password_hash(admin_hash(), pw)
         role, name = "admin", "Administrateur"
@@ -38,16 +42,19 @@ def login():
         u = get_user(s["code"]) if s else None
         ok = check_password_hash(u["hash"] if u else DUMMY, pw) and bool(u)
         if ok:
-            role, name, sup, pw_hash = "superviseur", s["nom"], s["code"], u["hash"]
+            role, name, sup, pw_hash, must = "superviseur", s["nom"], s["code"], u["hash"], bool(u.get("must_change"))
     if ok:
-        throttle.reset(ip)
-        begin_session(role, name, sup, pw_hash)
+        # ne remet à zéro que les compteurs de CET identifiant : jamais celui de l'IP, ni ceux d'un autre compte
+        throttle.reset(k_pair)
+        throttle.reset(k_acct)
+        begin_session(role, name, sup, pw_hash, must)
         if sup:
             mark_presence(sup, login=True)
         return jsonify(session_payload())
-    throttle.fail(ip)
-    time.sleep(1)   # ralentit le brute-force
-    return jsonify(error="Identifiant ou mot de passe incorrect"), 401
+    throttle.fail(k_pair)
+    throttle.fail(k_acct, ACCOUNT_MAX_FAILS)
+    throttle.fail(k_ip, IP_MAX_FAILS)
+    return jsonify(error="Identifiant ou mot de passe incorrect"), 401   # refus immédiat : aucun thread bloqué par un sleep
 
 
 @bp.post("/api/logout")
@@ -93,10 +100,10 @@ def change_pwd():
         err = "Choisissez un mot de passe différent de l’actuel et de votre identifiant"
     else:
         h = generate_password_hash(new)
-        set_user_hash(code, h)
+        set_user_hash(code, h)   # must_change retombe à False
+        session["mc"] = False
         session["pv"] = fingerprint(h)   # la session courante reste valide, les autres sont invalidées
     if err:
-        time.sleep(1)
         return jsonify(error=err), 400
     throttle.reset(key)
     return jsonify(ok=True)

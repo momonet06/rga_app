@@ -6,7 +6,12 @@ function ensureChart(){
  return chartLoad||(chartLoad=new Promise((ok,ko)=>{
   const s=document.createElement("script");s.src=document.body.dataset.chart;s.onload=ok;
   s.onerror=()=>{chartLoad=null;ko(new Error("Chart.js"))};document.head.appendChild(s)}))}
-function chart(id,cfg){CH[id]&&CH[id].destroy();CH[id]=new Chart($("#"+id),cfg)}
+/* Un graphique existant est mis à jour (données seulement) au lieu d'être détruit puis recréé ; chartsReset() sert au changement de thème,
+   car les couleurs par défaut de Chart.js ne sont lues qu'à la création. */
+function chart(id,cfg){const c=CH[id];
+ if(c&&c.canvas&&c.canvas.isConnected){c.data=cfg.data;c.update();return}
+ c&&c.destroy();CH[id]=new Chart($("#"+id),cfg)}
+function chartsReset(){Object.values(CH).forEach(c=>c&&c.destroy());CH={}}
 const cv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 let C1,C2,C3,C4;
 function themeCharts(){
@@ -37,7 +42,7 @@ function dash(){
  const K=[["Taux d’avancement",pc(real,prev).toFixed(1)+" %",pc(real,prev),1," %"],["Entretiens réalisés",fmt(real),real],["Entretiens prévus",fmt(prev),prev],["Reste à réaliser",fmt(rest),rest],
   ["ZDA touchées",cov+totC,cov,0,totC],["ZDA affectées",affN+totC,affN,0,totC],["Enquêteurs actifs",inter.size,inter.size],
   ["Moyenne / jour",avg.toFixed(1),avg,1],["Jours restants (estim.)",avg?Math.ceil(rest/avg):"—",avg?Math.ceil(rest/avg):null],["Dernière saisie",days.length?days[days.length-1].split("-").reverse().join("/"):"—"]];
- $("#kpis").innerHTML=K.map(k=>`<div class="card kpi"><span>${k[0]}</span><b${k[2]!=null?` data-v="${k[2]}" data-d="${k[3]||0}" data-s="${esc(k[4]||"")}" data-t="${esc(k[1])}"`:""}>${k[1]}</b></div>`).join("");
+ $("#kpis").innerHTML=K.map(k=>`<div class="card kpi"><span>${esc(k[0])}</span><b${k[2]!=null?` data-v="${esc(k[2])}" data-d="${esc(k[3]||0)}" data-s="${esc(k[4]||"")}" data-t="${esc(k[1])}"`:""}>${esc(k[1])}</b></div>`).join("");
  FX.count($("#kpis"));
  const dd={};S.forEach(r=>dd[r.date_jour]=(dd[r.date_jour]||0)+(+r.nbre_Entretien||0));let cu=0;
  chart("ch1",{data:{labels:days.map(d=>d.slice(5).split("-").reverse().join("/")),datasets:[{type:"bar",label:"Par jour",data:days.map(d=>dd[d]),backgroundColor:C1},{type:"line",label:"Cumul",data:days.map(d=>cu+=dd[d]),borderColor:C2,yAxisID:"y2",tension:.2}]},options:{scales:{y2:{position:"right",grid:{drawOnChartArea:false}}}}});
@@ -53,9 +58,16 @@ function dash(){
  chart("ch4",{type:"doughnut",data:{labels:Object.keys(cnt),datasets:[{data:Object.values(cnt),backgroundColor:[C1,C2,C4]}]}});
  $("#tdel").innerHTML="<tr><th>Délégation<th class=n>ZDA<th class=n>Prévu<th class=n>Réalisé<th>Avancement"+dl.map(n=>{const zz=zs.filter(z=>z.dnom==n),p=P[n]||0,r=R[n]||0;
   return`<tr><td>${esc(n)}<td class=n>${zz.length}<td class=n>${fmt(p)}<td class=n>${fmt(r)}<td><div style="display:flex;gap:8px;align-items:center"><div class=bar style="flex:1"><i style="width:${pc(r,p)}%"></i></div>${pc(r,p).toFixed(0)}%</div>`}).join("");
- const q=$("#zq").value.toLowerCase(),sf=$("#zs").value;
- $("#tzda").innerHTML="<tr><th>ZDA<th>Secteur<th>Délégation<th class=n>Prévu<th class=n>Réalisé<th>Avancement<th>Statut"+zs.filter(z=>(!sf||st(z)==sf)&&(!q||`${z.code} ${z.snom}`.toLowerCase().includes(q)))
-  .slice(0,300).map(z=>{const r=byZ[z.code]||0,s=st(z);return`<tr><td>${esc(z.code)}<td>${esc(z.snom)}<td>${esc(z.dnom)}<td class=n>${esc(z.expl)}<td class=n>${r}<td><div class=bar><i style="width:${pc(r,z.expl)}%"></i></div><td><span class="tag ${s=="Terminée"?"t1":s=="En cours"?"t2":""}">${s}</span>`}).join("")}
+ ZCTX={zs,st,byZ};tzdaRender()}
+
+/* Tableau « détail par ZDA » : seul ce tableau est recalculé quand on tape dans la recherche ou change le statut (pas les graphiques). */
+let ZCTX;
+function tzdaRender(){
+ if(!ZCTX)return;
+ const{zs,st,byZ}=ZCTX,q=$("#zq").value.toLowerCase(),sf=$("#zs").value,LIM=300,
+  L=zs.filter(z=>(!sf||st(z)==sf)&&(!q||`${z.code} ${z.snom}`.toLowerCase().includes(q)));
+ $("#tzda").innerHTML="<tr><th>ZDA<th>Secteur<th>Délégation<th class=n>Prévu<th class=n>Réalisé<th>Avancement<th>Statut"+L.slice(0,LIM).map(z=>{const r=byZ[z.code]||0,s=st(z);return`<tr><td>${esc(z.code)}<td>${esc(z.snom)}<td>${esc(z.dnom)}<td class=n>${esc(z.expl)}<td class=n>${r}<td><div class=bar><i style="width:${pc(r,z.expl)}%"></i></div><td><span class="tag ${s=="Terminée"?"t1":s=="En cours"?"t2":""}">${s}</span>`}).join("")+
+  (L.length>LIM?`<tr><td colspan=7 style="color:var(--mu)">Affichage de ${LIM} ZDA sur ${fmt(L.length)} : affinez la recherche ou le statut pour voir les autres.`:"")}
 
 /* Card « Enquêteurs par superviseur » (administrateur) : calculée côté navigateur à partir de ref.supervisors / ref.interviewers,
    que l'administrateur reçoit en entier. */

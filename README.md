@@ -34,7 +34,7 @@ render.yaml             blueprint Render (optionnel)
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env          # puis renseigner APP_PASSWORD, MONGO_URI…
+cp .env.example .env          # puis renseigner APP_PASSWORD, MONGO_URI… et décommenter DEV=1
 python app.py                 # http://127.0.0.1:5000
 python -m unittest discover -s tests -t .
 ```
@@ -52,7 +52,7 @@ python -m unittest discover -s tests -t .
 | `SESSION_MAX_SECONDS` | durée absolue maximale d'une session, défaut 28800 (8 h) |
 | `OWNER_NAME`, `OWNER_PHONE` | coordonnées affichées **uniquement à l'administrateur connecté** |
 
-En production (variable `RENDER` présente), l'application refuse de démarrer avec une configuration faible.
+Par défaut (sans `DEV=1`), l'application se comporte comme en production : elle refuse de démarrer sans `APP_PASSWORD` (12 caractères minimum), `SECRET_KEY` (32 minimum) et `MONGO_URI`. Pour le développement local, définir `DEV=1` (cookie non `Secure`, mot de passe par défaut toléré).
 
 ## Déploiement sur Render
 
@@ -60,7 +60,7 @@ En production (variable `RENDER` présente), l'application refuse de démarrer a
 - Démarrage : `gunicorn app:app --workers 1 --threads 4 --timeout 60 --access-logfile -`
   (un seul worker : le limiteur de tentatives de connexion est en mémoire)
 - Health check : `/healthz`
-- `runtime.txt` n'est pas lu par Render : fixer la version de Python avec la variable `PYTHON_VERSION` si besoin.
+- `runtime.txt` n'est pas lu par Render : la version de Python est fixée par `.python-version` et la variable `PYTHON_VERSION` (voir `render.yaml`).
 
 ## Expiration de session (5 minutes)
 

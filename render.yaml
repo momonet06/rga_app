@@ -10,6 +10,8 @@ services:
     startCommand: gunicorn app:app --workers 1 --threads 4 --timeout 60 --access-logfile -
     healthCheckPath: /healthz
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.7
       - key: SECRET_KEY
         generateValue: true
       - key: APP_PASSWORD

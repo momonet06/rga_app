@@ -3,7 +3,7 @@ import hashlib
 import hmac
 from functools import wraps
 
-from flask import current_app, g, jsonify, session
+from flask import current_app, g, jsonify, request, session
 
 from . import clock
 from .ctx import cfg, db
@@ -13,8 +13,13 @@ def get_user(code):
     return db.users.find_one({"code": code})
 
 
-def set_user_hash(code, h):
-    db.users.update_one({"code": code}, {"$set": {"hash": h}}, upsert=True)
+def set_user_hash(code, h, must_change=False):
+    """Enregistre le hash. `must_change` : mot de passe temporaire, à remplacer à la prochaine connexion."""
+    db.users.update_one({"code": code}, {"$set": {"hash": h, "must_change": bool(must_change)}}, upsert=True)
+
+
+# Tant que le mot de passe temporaire n'est pas remplacé, seuls ces points d'accès répondent (au superviseur concerné).
+MUST_CHANGE_OK = ("/api/profile/password", "/api/ping")
 
 
 PRESENCE_EVERY = 30   # secondes : écriture de « dernier accès » au plus une fois par 30 s et par superviseur
@@ -46,12 +51,12 @@ def fingerprint(pw_hash):
     return hmac.new(key, pw_hash.encode(), hashlib.sha256).hexdigest()[:16]
 
 
-def begin_session(role, name, sup=None, pw_hash=None):
+def begin_session(role, name, sup=None, pw_hash=None, must_change=False):
     now = clock.now()
     session.clear()
     session.permanent = True
     session.update(ok=True, role=role, name=name, sup=sup, pv=fingerprint(pw_hash) if pw_hash else None,
-                   t0=now, last=now)
+                   t0=now, last=now, mc=bool(must_change))
 
 
 def idle_left():
@@ -64,7 +69,8 @@ def idle_left():
 def session_payload():
     ok = bool(session.get("ok"))
     out = dict(ok=ok, role=session.get("role"), name=session.get("name"),
-               idle_max=cfg.idle_seconds, idle_ttl=idle_left(), expired=bool(g.get("expired")))
+               idle_max=cfg.idle_seconds, idle_ttl=idle_left(), expired=bool(g.get("expired")),
+               must_change=bool(ok and session.get("mc")))
     if ok and session.get("role") == "admin":
         out["contact"] = {"name": cfg.owner_name, "phone": cfg.owner_phone}   # visible seulement une fois connecté
     return out
@@ -85,6 +91,8 @@ def _check(quiet):
         if not u or session.get("pv") != fingerprint(u["hash"]):
             session.clear()   # compte désactivé ou mot de passe changé/réinitialisé : session invalidée
             return unauthorized()
+        if u.get("must_change") and request.path not in MUST_CHANGE_OK:   # contrôle côté serveur, pas seulement dans l'interface
+            return jsonify(error="Vous devez d’abord remplacer votre mot de passe temporaire", must_change=True), 403
         if not quiet:
             touch(u)
     return None

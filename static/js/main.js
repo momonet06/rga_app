@@ -13,7 +13,10 @@ function enter(s){
  $("#uname").textContent=$("#uname2").textContent=s.name;$("#urole").textContent=$("#urole2").textContent=rl;
  $("#av").textContent=s.name.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join("");
  document.querySelectorAll(".adm").forEach(e=>e.classList.toggle("hide",ROLE!="admin"));
- IDLE_S=s.idle_max||300;Idle.start(IDLE_S);setM(false);FX.arm();go("dash");load();Live.start()}
+ IDLE_S=s.idle_max||300;Idle.start(IDLE_S);setM(false);
+ if(s.must_change){forcePw(()=>{ME.must_change=false;startApp()});return}   // mot de passe temporaire : changement obligatoire d'abord
+ startApp()}
+function startApp(){FX.arm();go("dash");load();Live.start()}
 
 async function logout(){try{await api("/api/logout",{method:"POST"})}catch(e){}endSession(null)}
 $("#out").onclick=logout;
@@ -61,13 +64,14 @@ mn.addEventListener("keydown",e=>{const L=mitems(),i=L.indexOf(document.activeEl
  if(e.key=="ArrowDown")n=(i+1)%L.length;else if(e.key=="ArrowUp")n=(i-1+L.length)%L.length;else if(e.key=="Home")n=0;else if(e.key=="End")n=L.length-1;
  if(n>=0){e.preventDefault();L[n].focus()}});
 mn.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
-["f1","f2","fd","zq","zs"].forEach(i=>$("#"+i).oninput=render);
+["f1","f2","fd"].forEach(i=>$("#"+i).oninput=render);
+$("#zq").oninput=debounce(tzdaRender,200);$("#zs").oninput=tzdaRender;   // recherche/statut : seul le tableau est recalculé
 $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
 
 /* Interrupteur de thème : l'état affiché suit toujours le thème réel (choix, réglage du système ou autre onglet) ; les graphiques reprennent les nouvelles couleurs. */
 const tsw=$("#tsw"),syncTheme=()=>{const dk=Theme.get()==="dark";tsw.setAttribute("aria-checked",dk);tsw.title=dk?"Passer au thème clair":"Passer au thème sombre"};
 tsw.onclick=()=>Theme.toggle();
-addEventListener("rga:theme",()=>{syncTheme();if(V=="dash"||V=="carto")render()});
+addEventListener("rga:theme",()=>{syncTheme();chartsReset();if(V=="dash"||V=="carto")render()});
 syncTheme();
 function render(){
  if(!D){skelOn(V);return}
@@ -89,6 +93,8 @@ document.addEventListener("click",e=>{
  else if(a=="chpw")chPw();
  else if(a=="setpw")setPw(b.dataset.c);
  else if(a=="offpw")offPw(b.dataset.c);
+ else if(a=="pwclose")$("#pwdlg").close();
+ else if(a=="pwcopy")pwCopy();
  else if(a=="stay")Idle.stay();
  else if(a=="idle-out")logout()});
 $("#idle").addEventListener("cancel",e=>{e.preventDefault();Idle.stay()});   // Échap = rester connecté

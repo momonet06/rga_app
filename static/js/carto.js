@@ -40,13 +40,24 @@ function popup(code){
   `<div>Entretiens approuvés : <b>${fmt(s.r)}</b> / ${fmt(s.p)}</div><div class="bar"><i style="width:${p}%"></i></div>`+
   `<div>Avancement : <b>${p.toFixed(1)} %</b> <span class="tag ${st=="Terminée"?"t1":st=="En cours"?"t2":""}">${st}</span></div></div>`}
 
+/* Une infobulle permanente par ZDA est coûteuse : on ne les crée qu'au zoom d'affichage des étiquettes, pour les formes visibles,
+   et on les retire en dessous (le survol et le clic donnent toujours le détail). */
+function tips(){
+ if(!LMAP||!LGEO)return;
+ const on=LMAP.getZoom()>=LABEL_ZOOM;
+ Object.entries(LAY).forEach(([code,l])=>{
+  if(!LGEO.hasLayer(l)){l.getTooltip()&&l.unbindTooltip();return}
+  if(!on){l.getTooltip()&&l.unbindTooltip();return}
+  if(l.getTooltip())l.setTooltipContent(label(code));
+  else l.bindTooltip(label(code),{permanent:true,direction:"center",className:"zl"})})}
+
 function cartoBuild(gj){
  const el=$("#v-carto");
  el.innerHTML=`<div class="tools"><label>Délégation<select id="cd"></select></label><label>Recherche<input id="cq" placeholder="N° de ZDA, secteur…"></label><span id="cinfo" style="color:var(--mu)"></span></div>`+
   `<div class="card" style="padding:0;overflow:hidden"><div id="cmap" role="application" aria-label="Carte des ZDA"></div></div>`+
   `<div class="card" style="margin-top:14px"><h3>Avancement par ZDA <small style="color:var(--mu);font-weight:400">approuvés / prévu</small></h3><div class="lg" id="clg"></div></div>`;
  const osm=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap"}),nobase=L.layerGroup();
- LMAP=L.map("cmap",{layers:[osm],zoomSnap:.5,preferCanvas:false});
+ LMAP=L.map("cmap",{layers:[osm],zoomSnap:.5,preferCanvas:true});
  /* Fond animé (classe .ld) jusqu'à l'arrivée des premières tuiles ; « Sans fond » ou un réseau lent ne le laissent pas tourner indéfiniment. */
  const mapEl=$("#cmap"),tilesDone=()=>mapEl.classList.remove("ld");
  mapEl.classList.add("ld");osm.once("load",tilesDone);LMAP.once("baselayerchange",tilesDone);setTimeout(tilesDone,10000);
@@ -55,11 +66,10 @@ function cartoBuild(gj){
   pointToLayer:(f,ll)=>L.circleMarker(ll,{radius:8}),
   onEachFeature:(f,l)=>{
    const c=f.properties.code;LAY[String(c)]=l;
-   l.bindTooltip(label(c),{permanent:true,direction:"center",className:"zl"});
    l.bindPopup(()=>popup(c));
    l.on("mouseover",()=>{l.setStyle({weight:3.5,fillOpacity:.88});l.bringToFront&&l.bringToFront()});
    l.on("mouseout",()=>LGEO.resetStyle(l))}}).addTo(LMAP);
- const lab=()=>$("#cmap").classList.toggle("nolab",LMAP.getZoom()<LABEL_ZOOM);
+ const lab=()=>{$("#cmap").classList.toggle("nolab",LMAP.getZoom()<LABEL_ZOOM);tips()};
  LMAP.on("zoomend",lab);
  $("#cd").oninput=$("#cq").oninput=()=>carto().catch(()=>{});
  LMAP.setView([36.6,10.7],9);   // Nabeul, en attendant l'ajustement sur les ZDA affichées
@@ -76,7 +86,7 @@ function cartoDraw(gj){
   const z=M.zd[code],ok=!!z&&(!fd||z.dnom==fd)&&(!q||`${z.code} ${z.snom}`.toLowerCase().includes(q));
   if(ok){
    if(!LGEO.hasLayer(l))LGEO.addLayer(l);
-   LGEO.resetStyle(l);l.setTooltipContent(label(code));
+   LGEO.resetStyle(l);
    vis.push(l);const s=zstat(code);sr+=s.r;sp+=s.p
   }else if(LGEO.hasLayer(l))LGEO.removeLayer(l)});
  /* ZDA du périmètre sans géographie : signalées, pour repérer les données manquantes dans la base. */
@@ -87,7 +97,7 @@ function cartoDraw(gj){
  if(key!==cartoKey){   // le cadrage ne change que si le filtre change : une mise à jour temps réel ne déplace jamais la carte
   cartoKey=key;
   if(vis.length)LMAP.fitBounds(L.featureGroup(vis).getBounds(),{padding:[24,24],maxZoom:16})}
- LMAP.invalidateSize()}
+ tips();LMAP.invalidateSize()}
 
 /* Les appels sont mis en file : un rafraîchissement temps réel pendant le premier chargement ne construit jamais la carte deux fois. */
 function carto(){
