@@ -50,7 +50,7 @@ function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.d
 function go(v){const p=V;V=v;if(v!="dash")stopPresence();
  document.querySelectorAll("nav button").forEach(x=>{const a=x.dataset.v==v;x.classList.toggle("on",a);a?x.setAttribute("aria-current","page"):x.removeAttribute("aria-current")});
  ["dash","carto","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
- FX.tab();if(p!=v){FX.arm();FX.view($("#v-"+v),p,v)}render()}
+ FX.tab();if(p!=v){FX.arm();FX.view($("#v-"+v),p,v);scrollTo(0,0)}render()}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.v));
 /* Menu utilisateur : l'état logique (mo) est séparé de la présence dans le DOM, que FX.menu garde le temps de l'animation de sortie. */
 const um=$("#um"),mn=$("#umenu"),bd=$("#umbd");let mo=false;
