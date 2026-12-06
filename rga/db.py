@@ -1,7 +1,7 @@
 """Connexion MongoDB et index."""
 import logging
 
-from pymongo import ASCENDING, MongoClient
+from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.collation import Collation
 from pymongo.errors import PyMongoError
 
@@ -17,6 +17,11 @@ def ensure_indexes(db):
     db.affectation.create_index("ZDA")
     db.affectation.create_index("Supervisor")
     db.interviewers.create_index("code_s")
+    # Notation mensuelle : chauffeurs (référentiel) et notes (une par personne, rôle et mois)
+    db.drivers.create_index("code", unique=True)
+    db.notes.create_index([("mois", ASCENDING), ("role", ASCENDING), ("cle", ASCENDING)], unique=True, name="uniq_note_mois_role_cle")
+    # Historique des notes (journal en ajout seul : une entrée par création, modification ou suppression)
+    db.notes_history.create_index([("mois", ASCENDING), ("role", ASCENDING), ("cle", ASCENDING), ("changedAt", DESCENDING)], name="idx_notes_history")
     # Filet de sécurité contre les doublons (saisies simultanées) : une seule ligne par date + ZDA + enquêteur.
     # Séparé des autres index : s'il existe déjà des doublons en base, il ne peut pas être créé ; la vérification
     # applicative (validation.check_unique_suivi) continue alors de s'appliquer et un avertissement est journalisé.
