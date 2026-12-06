@@ -1,12 +1,13 @@
 """Notation mensuelle de l'équipe (superviseurs, chauffeurs, enquêteurs) et gestion des chauffeurs.
 
-- L'administrateur note tout le monde ; un superviseur note les chauffeurs et SES enquêteurs (ceux dont `code_s` est le sien).
+- L'administrateur note tout le monde ; un superviseur note SES chauffeurs et SES enquêteurs (ceux dont `code_s` est le sien).
 - Collection `notes` : une note par personne et par mois (index unique mois + rôle + clé). Le total et la catégorie sont calculés ici.
 - Chaque note porte `createdBy` / `createdAt` (premier enregistrement) et `updatedBy` / `updatedAt` (dernier enregistrement) :
   { code, nom, role } de la personne connectée, et date en secondes depuis l'epoch.
 - Collection `notes_history` : journal en ajout seul. Une entrée par création, modification ou suppression (y compris la
   suppression d'un chauffeur), avec les valeurs avant / après, l'auteur (`changedBy`) et la date (`changedAt`). Jamais modifiée.
-- Collection `drivers` : référentiel des chauffeurs (code C01, C02…), géré par l'administrateur.
+- Collection `drivers` : référentiel des chauffeurs (code C01, C02…, `code_s` = leur superviseur). Un superviseur a 0, 1 ou plusieurs
+  chauffeurs ; seul l'administrateur les ajoute, les rattache à un superviseur ou les supprime.
 """
 import datetime as dt
 import io
@@ -70,19 +71,21 @@ def equipe():
     sups = {s["code"]: s.get("nom", "") for s in db.supervisors.find()}
     out = []
 
-    def add(role, code, cle, nom, groupe=""):
-        out.append({"role": role, "cle": cle, "code": code, "nom": nom or "", "groupe": groupe})
+    def add(role, code, cle, nom, groupe="", sup=""):
+        out.append({"role": role, "cle": cle, "code": code, "nom": nom or "", "groupe": groupe, "sup": sup})
 
     if adm:
         for s in db.supervisors.find().sort("_id", ASCENDING):
             add("superviseur", s["code"], s["code"], s.get("nom"))
     for d in db.drivers.find().sort("_id", ASCENDING):
-        add("chauffeur", d["code"], d["code"], d.get("nom"))
+        if not adm and d.get("code_s") != session.get("sup"):   # un superviseur ne voit que ses chauffeurs
+            continue
+        add("chauffeur", d["code"], d["code"], d.get("nom"), sups.get(d.get("code_s"), "Sans superviseur"), d.get("code_s") or "")
     for i in db.interviewers.find({} if adm else {"code_s": session.get("sup")}):
         code = i.get("code") if i.get("code") not in (None, "") else i.get("nom")
         if code in (None, ""):
             continue
-        add("enqueteur", str(code), f'{i.get("code_s", "")}:{code}', i.get("nom"), sups.get(i.get("code_s"), "Sans superviseur"))
+        add("enqueteur", str(code), f'{i.get("code_s", "")}:{code}', i.get("nom"), sups.get(i.get("code_s"), "Sans superviseur"), i.get("code_s") or "")
     rang = {r: k for k, r in enumerate(N.ROLES)}
     out.sort(key=lambda p: (rang[p["role"]], p["groupe"].lower(), p["nom"].lower()))
     return out
@@ -196,25 +199,48 @@ def notes_pdf():
     return send_file(io.BytesIO(data), mimetype="application/pdf", as_attachment=True, download_name=f"notes_{mois}.pdf")
 
 
+def clean_sup(v):
+    """Code d'un superviseur existant (un chauffeur est toujours rattaché à un superviseur)."""
+    code_s = str(v or "").strip()
+    if not code_s:
+        raise ValidationError("Choisissez le superviseur du chauffeur")
+    if not db.supervisors.count_documents({"code": code_s}, limit=1):
+        raise ValidationError("Superviseur inconnu")
+    return code_s
+
+
 @bp.post("/api/drivers")
 @admin
 def driver_add():
-    nom = " ".join(str(body().get("nom", "")).split())
+    d = body()
+    nom = " ".join(str(d.get("nom", "")).split())
     if not nom:
         raise ValidationError("Le nom du chauffeur est obligatoire")
     if len(nom) > 60:
         raise ValidationError("Nom trop long (60 caractères maximum)")
     if db.drivers.count_documents({"nom": nom}, limit=1, collation=CI):
         raise ValidationError("Ce chauffeur existe déjà")
+    code_s = clean_sup(d.get("code_s"))
     for _ in range(3):
         nums = [int(m.group(1)) for c in db.drivers.distinct("code") if (m := re.fullmatch(r"C(\d+)", str(c)))]
         code = f"C{max(nums, default=0) + 1:02d}"
         try:
-            db.drivers.insert_one({"code": code, "nom": nom})
+            db.drivers.insert_one({"code": code, "nom": nom, "code_s": code_s})
             return jsonify(ok=True, code=code)
         except DuplicateKeyError:   # ajout simultané : on recalcule le prochain code
             continue
     raise ValidationError("Ajout impossible, réessayez")
+
+
+@bp.put("/api/drivers/<code>")
+@admin
+def driver_move(code):
+    """Rattache un chauffeur à un autre superviseur (ses notes restent attachées au chauffeur)."""
+    code_s = clean_sup(body().get("code_s"))
+    if not db.drivers.count_documents({"code": code}, limit=1):
+        return jsonify(error="Inconnu"), 404
+    db.drivers.update_one({"code": code}, {"$set": {"code_s": code_s}})
+    return jsonify(ok=True)
 
 
 @bp.delete("/api/drivers/<code>")
