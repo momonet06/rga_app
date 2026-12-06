@@ -36,11 +36,11 @@ function show(ok){$("#login").hidden=ok;$("#app").hidden=!ok;FX.screen(ok?$("#ap
 
 /* Ferme la session côté navigateur : efface toutes les données affichées puis revient à l'écran de connexion. */
 function endSession(reason,silent){
- Idle.stop();Live.stop();stopPresence();cartoReset();
+ Idle.stop();Live.stop();stopPresence();cartoReset();noteReset();
  document.querySelectorAll("dialog[open]").forEach(d=>d.close());
  Object.values(CH).forEach(c=>c&&c.destroy());CH={};D=M=null;ME={};ZCTX=null;
  ["kpis","tdel","tzda","fd","cpres","csup"].forEach(i=>$("#"+i).innerHTML="");
- ["carto","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).innerHTML="");
+ ["carto","suivi","affectation","comptes","note","profil"].forEach(k=>$("#v-"+k).innerHTML="");
  $("#err").textContent="";
  show(false);
  $("#lerr").textContent=reason==="expired"?msgExpired():reason==="invalid"?MSG_INVALID:"";

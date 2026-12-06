@@ -42,14 +42,14 @@ function skelOn(v){
 /* Échec du chargement : on enlève tous les squelettes. */
 function skelClear(){
  $("#content").removeAttribute("aria-busy");$("#v-dash").classList.remove("loading");
- ["kpis","tdel","tzda","cpres","csup","v-carto","v-suivi","v-affectation","v-comptes","v-profil"].forEach(i=>{const e=$("#"+i);if(e&&e.querySelector(".sk"))e.innerHTML=""})}
+ ["kpis","tdel","tzda","cpres","csup","v-carto","v-suivi","v-affectation","v-comptes","v-note","v-profil"].forEach(i=>{const e=$("#"+i);if(e&&e.querySelector(".sk"))e.innerHTML=""})}
 function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.dn[d.code]=d.nom);
  r.sectors.forEach(s=>M.sc[s.code]={...s,dnom:M.dn[s.deleg]});
  r.zda.forEach(z=>{const s=M.sc[z.sect]||{};M.zd[z.code]={...z,snom:s.nom,dnom:s.dnom}});
  $("#fd").innerHTML="<option value=''>Toutes</option>"+r.delegations.map(d=>`<option>${esc(d.nom)}</option>`).join("")}
-function go(v){const p=V;V=v;if(v!="dash")stopPresence();
+function go(v){const p=V;V=v;if(v!="dash")stopPresence();if(v=="note"&&p!=v)NT.reload=true;
  document.querySelectorAll("nav button").forEach(x=>{const a=x.dataset.v==v;x.classList.toggle("on",a);a?x.setAttribute("aria-current","page"):x.removeAttribute("aria-current")});
- ["dash","carto","suivi","affectation","comptes","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
+ ["dash","carto","suivi","affectation","comptes","note","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
  FX.tab();if(p!=v){FX.arm();FX.view($("#v-"+v),p,v);scrollTo(0,0)}render()}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.v));
 /* Menu utilisateur : l'état logique (mo) est séparé de la présence dans le DOM, que FX.menu garde le temps de l'animation de sortie. */
@@ -80,6 +80,7 @@ function render(){
  if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){$("#v-dash").classList.remove("loading");dash();R();if(ROLE=="admin"&&!presT)startPresence()}}).catch(()=>{skelClear();$("#err").textContent="Impossible de charger les graphiques."});return}
  if(V=="carto"){carto().then(R).catch(()=>{skelClear();$("#err").textContent="Impossible de charger la carte."});return}
  if(V=="comptes"){comptes().then(R);return}
+ if(V=="note"){note().then(R);return}
  V=="profil"?profil():grid(V);R()}
 
 /* Actions déléguées (remplacent les onclick="…" inline : la CSP n'autorise plus de script en ligne). */
