@@ -256,6 +256,47 @@ dialog form{display:grid;gap:12px}
 #v-dash.loading canvas{display:none}
 #v-dash.loading .card:has(canvas)::after{content:"";display:block;height:240px;border-radius:10px}
 
+/* ── Vue « Note » : notation mensuelle ── */
+:root{--k0:#B83227;--k1:#D99A1E;--k2:#2F6F9F;--k3:#5FA77E;--k4:#1B7F4C}
+:root[data-theme=dark]{--k0:#F07178;--k1:#E8B84A;--k2:#6FB1DC;--k3:#7CC79B;--k4:#4FC084}
+.k0{--kc:var(--k0)}.k1{--kc:var(--k1)}.k2{--kc:var(--k2)}.k3{--kc:var(--k3)}.k4{--kc:var(--k4)}
+.cat{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:999px;font-size:11px;font-weight:700;white-space:nowrap;color:var(--tx);
+ background:color-mix(in srgb,var(--kc) 16%,var(--card));border:1px solid color-mix(in srgb,var(--kc) 50%,var(--card))}
+.cat::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--kc)}
+.mnav{display:flex;align-items:end;gap:6px}.mnav label{min-width:150px}
+.nhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}.nhead h3{margin:0 0 10px}.nhead span{color:var(--mu);font-size:13px}
+.ncats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.ncat{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 2px;border-radius:10px;text-align:center;
+ border:1px solid color-mix(in srgb,var(--kc) 45%,var(--card));background:color-mix(in srgb,var(--kc) 10%,var(--card))}
+.ncat b{font-size:12px}.ncat span{font-size:11px;color:var(--mu);white-space:nowrap}.ncat strong{font-size:22px;line-height:1.1;font-variant-numeric:tabular-nums}
+.nfilt{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:6px}.nfilt input{flex:1 1 180px;min-width:0}
+.nchips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:1px solid var(--bd);background:var(--card);color:var(--mu);border-radius:999px;padding:6px 12px;min-height:36px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--ac-soft);border-color:var(--ac);color:var(--tx)}
+.ng h4{margin:14px 0 2px;font-size:13px;color:var(--mu);text-transform:uppercase;letter-spacing:.4px}.ng h4 small{font-weight:500}
+.ng ul,.ndl{list-style:none;margin:0;padding:0}
+.nrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--bd)}.nrow:last-child{border-bottom:0}
+.nwho{grid-column:1;min-width:0}.nwho b,.nwho small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nwho small{color:var(--mu);font-size:12px}
+.nsc{grid-column:1;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}.nsc b{font-size:20px;font-variant-numeric:tabular-nums}
+.nsc>span:not(.cat){color:var(--mu);font-size:13px}.nsc .cat{align-self:center}
+.nrow .btn{grid-column:2;grid-row:1/3}
+@media(min-width:760px){.nrow{grid-template-columns:minmax(0,1fr) 230px auto}.nsc{grid-column:2}.nrow .btn{grid-column:3;grid-row:1}}
+.nempty,.nhint{color:var(--mu);font-size:13px;margin:8px 0}
+.nprev{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:34px;padding:8px 12px;border-radius:10px;background:var(--hover);border:1px solid var(--bd)}.nprev b{font-size:20px}
+.nbtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.nbtns span{margin-right:auto}
+.ndrv summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center;gap:6px}.ndrv summary small{color:var(--mu);font-weight:500}
+.ndadd{display:flex;gap:8px}.ndadd input{flex:1;min-width:0}
+.ndl li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)}.ndl li:last-child{border-bottom:0}.ndl small{color:var(--mu)}
+
+/* ── Historique des notes ── */
+.nhm summary,.nhist summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:center}
+.nhist{border:1px solid var(--bd);border-radius:10px;padding:0 12px}
+.nhx{padding-bottom:8px}
+.nhl{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto}
+.nhi{padding:8px 0;border-bottom:1px solid var(--bd);font-size:13px}.nhi:last-child{border-bottom:0}
+.nhh span,.nhw,.nhw small{color:var(--mu)}.nhd{margin-top:2px}
+.nmeta{margin:0}
+
 /* Téléphone et tablette en portrait : la navigation devient une barre d'onglets fixée en bas de l'écran (accessible au pouce).
    Le haut de l'écran ne garde que le logo, le thème et le menu utilisateur. Les onglets se partagent la largeur à parts égales
    (3 pour un superviseur, 5 pour l'administrateur) : plus de défilement horizontal.
@@ -282,11 +323,16 @@ dialog form{display:grid;gap:12px}
  /* Menu utilisateur (déroulant sur tablette) : cibles tactiles de 44 px */
  .umenu button,.umenu a{padding:12px 12px;min-height:44px}
 }
-/* Tablette en portrait : icône et libellé complet côte à côte */
+/* Tablette en portrait : icône et libellé côte à côte (libellé court jusqu'à 899 px : six onglets pour l'administrateur ; complet au-delà) */
 @media(orientation:portrait) and (min-width:641px) and (max-width:1100px){
  nav{padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px))}
- nav button{flex-direction:row;gap:10px;min-height:56px;font-size:15px}
+ nav button{flex-direction:row;gap:6px;min-height:56px;font-size:13px}
+}
+@media(orientation:portrait) and (min-width:900px) and (max-width:1100px){
+ nav button{gap:10px;font-size:15px}
  .nl{position:static;width:auto;height:auto;clip-path:none;overflow:visible}
  .ns{display:none}
 }
-@media(orientation:portrait) and (max-width:350px){nav button{font-size:10px}}
+/* Téléphone : six onglets sur 320 à 440 px */
+@media(orientation:portrait) and (max-width:440px){nav{padding-left:4px;padding-right:4px;gap:0}nav button{font-size:10px;padding-left:0;padding-right:0;letter-spacing:-.1px}}
+@media(orientation:portrait) and (max-width:340px){nav button{font-size:9px}}
