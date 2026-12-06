@@ -72,7 +72,7 @@ class NotesBase(Base):
         super().setUp()
         self.t = NOW
         self.login()
-        self.code = self.c.post("/api/drivers", json={"nom": "Karim"}).get_json()["code"]
+        self.code = self.c.post("/api/drivers", json={"nom": "Karim", "code_s": "S01"}).get_json()["code"]   # chauffeur de Ali (S01)
         self.sup = self.app.test_client()
         self.assertEqual(self.login(self.sup, "S01", "passe-ali-123").status_code, 200)
 
@@ -178,15 +178,16 @@ class SaisieTests(NotesBase):
 
 class ChauffeursTests(NotesBase):
     def test_reserve_a_l_administrateur(self):
-        self.assertEqual(self.sup.post("/api/drivers", json={"nom": "Autre"}).status_code, 403)
+        self.assertEqual(self.sup.post("/api/drivers", json={"nom": "Autre", "code_s": "S01"}).status_code, 403)
+        self.assertEqual(self.sup.put(f"/api/drivers/{self.code}", json={"code_s": "S02"}).status_code, 403)
         self.assertEqual(self.sup.delete(f"/api/drivers/{self.code}", headers=JSON).status_code, 403)
 
     def test_codes_et_doublons(self):
         self.assertEqual(self.code, "C01")
-        self.assertEqual(self.c.post("/api/drivers", json={"nom": "Sofien"}).get_json()["code"], "C02")
-        self.assertEqual(self.c.post("/api/drivers", json={"nom": "  Sofien "}).status_code, 400)
-        self.assertEqual(self.c.post("/api/drivers", json={"nom": "   "}).status_code, 400)
-        self.assertEqual(self.c.post("/api/drivers", json={"nom": "x" * 61}).status_code, 400)
+        self.assertEqual(self.c.post("/api/drivers", json={"nom": "Sofien", "code_s": "S02"}).get_json()["code"], "C02")
+        self.assertEqual(self.c.post("/api/drivers", json={"nom": "  Sofien ", "code_s": "S02"}).status_code, 400)
+        self.assertEqual(self.c.post("/api/drivers", json={"nom": "   ", "code_s": "S02"}).status_code, 400)
+        self.assertEqual(self.c.post("/api/drivers", json={"nom": "x" * 61, "code_s": "S02"}).status_code, 400)
 
     def test_suppression_efface_ses_notes(self):
         self.put(self.c, "chauffeur", self.code, jours=20)
@@ -194,6 +195,69 @@ class ChauffeursTests(NotesBase):
         self.assertEqual(self.c.delete(f"/api/drivers/{self.code}", headers=JSON).status_code, 200)
         self.assertEqual([n["role"] for n in self.db.notes.find({})], ["enqueteur"])
         self.assertEqual(self.c.delete(f"/api/drivers/{self.code}", headers=JSON).status_code, 404)
+
+
+class ChauffeursParSuperviseurTests(NotesBase):
+    """Un chauffeur est rattaché à un superviseur (0, 1 ou plusieurs par superviseur) ; seul l'administrateur gère ce rattachement."""
+
+    def setUp(self):
+        super().setUp()
+        self.sup2 = self.app.test_client()
+        self.assertEqual(self.login(self.sup2, "S02", "passe-sami-123").status_code, 200)
+
+    def chauffeurs(self, client):
+        return [p["nom"] for p in self.liste(client)["equipe"] if p["role"] == "chauffeur"]
+
+    def test_chaque_superviseur_ne_voit_que_ses_chauffeurs(self):
+        self.assertEqual(self.chauffeurs(self.sup), ["Karim"])
+        self.assertEqual(self.chauffeurs(self.sup2), [])                      # un superviseur peut n'avoir aucun chauffeur
+        self.assertEqual(self.chauffeurs(self.c), ["Karim"])
+        self.c.post("/api/drivers", json={"nom": "Sofien", "code_s": "S02"})
+        self.c.post("/api/drivers", json={"nom": "Walid", "code_s": "S02"})   # …ou plusieurs
+        self.assertEqual(self.chauffeurs(self.sup2), ["Sofien", "Walid"])
+        self.assertEqual(self.chauffeurs(self.sup), ["Karim"])
+        self.assertEqual(self.chauffeurs(self.c), ["Karim", "Sofien", "Walid"])
+        eq = {p["nom"]: (p["groupe"], p["sup"]) for p in self.liste(self.c)["equipe"] if p["role"] == "chauffeur"}
+        self.assertEqual(eq["Sofien"], ("Sami", "S02"))
+
+    def test_un_superviseur_ne_note_pas_le_chauffeur_d_un_autre(self):
+        self.assertEqual(self.put(self.sup2, "chauffeur", self.code, jours=20).status_code, 404)
+        self.assertEqual(self.put(self.sup, "chauffeur", self.code, jours=20).status_code, 200)
+        self.assertEqual(self.put(self.c, "chauffeur", self.code, jours=22).status_code, 200)   # l'administrateur peut tout noter
+        self.assertEqual(self.sup2.delete(f"/api/notes?mois={MOIS}&role=chauffeur&cle={self.code}", headers=JSON).status_code, 404)
+        self.assertEqual(self.db.notes.count_documents({}), 1)
+
+    def test_historique_limite_au_superviseur_du_chauffeur(self):
+        self.put(self.c, "chauffeur", self.code, jours=20)
+        self.assertEqual(len(self.sup.get("/api/notes/history").get_json()["historique"]), 1)
+        self.assertEqual(self.sup2.get("/api/notes/history").get_json()["historique"], [])
+        self.assertEqual(self.sup2.get(f"/api/notes/history?role=chauffeur&cle={self.code}").status_code, 404)
+
+    def test_seul_l_administrateur_ajoute_et_le_superviseur_est_obligatoire(self):
+        self.assertEqual(self.sup.post("/api/drivers", json={"nom": "Autre", "code_s": "S01"}).status_code, 403)   # pas même pour lui-même
+        self.assertEqual(self.c.post("/api/drivers", json={"nom": "Autre"}).status_code, 400)
+        self.assertEqual(self.c.post("/api/drivers", json={"nom": "Autre", "code_s": ""}).status_code, 400)
+        self.assertEqual(self.c.post("/api/drivers", json={"nom": "Autre", "code_s": "S99"}).status_code, 400)    # superviseur inconnu
+        self.assertEqual(self.db.drivers.count_documents({}), 1)
+
+    def test_changer_de_superviseur(self):
+        self.put(self.c, "chauffeur", self.code, jours=20)
+        self.assertEqual(self.c.put(f"/api/drivers/{self.code}", json={"code_s": "S02"}).status_code, 200)
+        self.assertEqual((self.chauffeurs(self.sup), self.chauffeurs(self.sup2)), ([], ["Karim"]))
+        self.assertEqual(self.put(self.sup2, "chauffeur", self.code, jours=24).status_code, 200)   # ses notes le suivent
+        self.assertEqual(self.db.notes.count_documents({}), 1)
+        self.assertEqual(self.c.put(f"/api/drivers/{self.code}", json={"code_s": "S99"}).status_code, 400)
+        self.assertEqual(self.c.put(f"/api/drivers/{self.code}", json={"code_s": ""}).status_code, 400)
+        self.assertEqual(self.c.put("/api/drivers/C99", json={"code_s": "S01"}).status_code, 404)
+
+    def test_chauffeur_sans_superviseur_reste_visible_de_l_administrateur_seulement(self):
+        self.db.drivers.insert_one({"code": "C09", "nom": "Ancien"})      # chauffeur créé avant le rattachement aux superviseurs
+        eq = {p["nom"]: p for p in self.liste(self.c)["equipe"] if p["role"] == "chauffeur"}
+        self.assertEqual((eq["Ancien"]["groupe"], eq["Ancien"]["sup"]), ("Sans superviseur", ""))
+        self.assertNotIn("Ancien", self.chauffeurs(self.sup))
+        self.assertNotIn("Ancien", self.chauffeurs(self.sup2))
+        self.assertEqual(self.c.put("/api/drivers/C09", json={"code_s": "S02"}).status_code, 200)
+        self.assertIn("Ancien", self.chauffeurs(self.sup2))
 
 
 class HistoriqueTests(NotesBase):
