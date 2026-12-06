@@ -285,8 +285,8 @@ dialog form{display:grid;gap:12px}
 .nprev{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:34px;padding:8px 12px;border-radius:10px;background:var(--hover);border:1px solid var(--bd)}.nprev b{font-size:20px}
 .nbtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.nbtns span{margin-right:auto}
 .ndrv summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center;gap:6px}.ndrv summary small{color:var(--mu);font-weight:500}
-.ndadd{display:flex;gap:8px}.ndadd input{flex:1;min-width:0}
-.ndl li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)}.ndl li:last-child{border-bottom:0}.ndl small{color:var(--mu)}
+.ndadd{display:flex;flex-wrap:wrap;gap:8px}.ndadd input{flex:1 1 160px;min-width:0}.ndadd select{flex:1 1 100%}
+.ndl li{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) auto;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)}.ndn{min-width:0;overflow-wrap:anywhere}.ndsel{min-width:0;width:100%}.ndl li:last-child{border-bottom:0}.ndl small{color:var(--mu)}
 
 /* ── Historique des notes ── */
 .nhm summary,.nhist summary{cursor:pointer;font-weight:600;min-height:36px;display:flex;align-items:center}
