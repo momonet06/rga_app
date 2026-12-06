@@ -3,10 +3,11 @@ from .auth_routes import bp as auth_bp
 from .carto_routes import bp as carto_bp
 from .data_routes import bp as data_bp
 from .live_routes import bp as live_bp
+from .notes_routes import bp as notes_bp
 from .site_routes import bp as site_bp
 
 
 def register_routes(app):
     # Ordre : les routes statiques (/api/login, /api/users…) priment de toute façon sur /api/<name>.
-    for bp in (site_bp, auth_bp, admin_bp, live_bp, carto_bp, data_bp):
+    for bp in (site_bp, auth_bp, admin_bp, live_bp, notes_bp, carto_bp, data_bp):
         app.register_blueprint(bp)
