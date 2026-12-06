@@ -28,7 +28,7 @@ static/
   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
-tests/                  134 tests (python -m unittest discover -s tests -t .)
+tests/                  140 tests (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
 
@@ -188,10 +188,10 @@ Les catégories sont définies sur 20 : la note d'un chauffeur (sur 120) est cla
 
 Une note décimale reste dans la catégorie de sa partie entière (17,5 → catégorie 3 ; 4,5 → catégorie 0) : on n'arrondit jamais vers le haut.
 
-- **Droits** : l'administrateur note les superviseurs, les chauffeurs et les enquêteurs (il n'est pas noté lui-même). Un superviseur note les chauffeurs et **ses** enquêteurs (ceux dont `code_s` est le sien), jamais les autres superviseurs. Un mois qui n'a pas commencé ne peut pas être noté.
-- **Chauffeurs** : collection `drivers` (codes C01, C02…), sans compte de connexion. L'administrateur les ajoute et les supprime dans le menu « Note » (« Gérer les chauffeurs ») ; supprimer un chauffeur supprime ses notes.
+- **Droits** : l'administrateur note les superviseurs, les chauffeurs et les enquêteurs (il n'est pas noté lui-même). Un superviseur note **ses** chauffeurs et **ses** enquêteurs (ceux dont `code_s` est le sien), jamais les autres superviseurs ni les chauffeurs et enquêteurs des autres. Un mois qui n'a pas commencé ne peut pas être noté.
+- **Chauffeurs** : collection `drivers` (`code` C01, C02…, `nom`, `code_s` = superviseur). Un chauffeur est rattaché à un superviseur ; un superviseur peut en avoir 0, 1 ou plusieurs. Ils n'ont pas de compte de connexion. **Seul l'administrateur** les ajoute (en choisissant le superviseur), les change de superviseur ou les supprime, dans « Gérer les chauffeurs » du menu « Note » ; supprimer un chauffeur supprime ses notes. Un chauffeur créé avant ce rattachement (sans `code_s`) n'est visible que de l'administrateur, qui doit lui choisir un superviseur.
 - **Auteurs** : chaque note enregistre `createdBy` / `createdAt` (premier enregistrement, jamais modifié) et `updatedBy` / `updatedAt` (dernier enregistrement). `createdBy` et `updatedBy` valent `{ code, nom, role }` de la personne connectée (`code` = `admin` pour l'administrateur) ; les dates sont en secondes depuis l'epoch.
 - **Historique** : collection `notes_history`, en ajout seul (aucune route ne la modifie ni ne la supprime). Une entrée par création, modification ou suppression, avec les valeurs `before` / `after`, l'auteur `changedBy` et la date `changedAt`. Supprimer un chauffeur supprime ses notes mais **conserve** leur historique (entrée « supprimée », motif « Chauffeur supprimé »). Enregistrer une note sans rien changer n'ajoute aucune entrée. Consultation : « Historique de cette note » dans la fenêtre de saisie et « Historique du mois » sous la liste (`GET /api/notes/history?mois=AAAA-MM&role=…&cle=…`) ; un superviseur ne voit que les personnes qu'il a le droit de noter.
-- **PDF** : bouton « Télécharger en PDF » (`GET /api/notes/pdf?mois=AAAA-MM`) : résumé par catégorie, puis un tableau par rôle, limité aux personnes que l'utilisateur a le droit de voir.
-- **API** : `GET/PUT/DELETE /api/notes`, `GET /api/notes/history`, `POST /api/drivers`, `DELETE /api/drivers/<code>`.
+- **PDF** : bouton « Télécharger en PDF » (`GET /api/notes/pdf?mois=AAAA-MM`) : résumé par catégorie, puis un tableau par rôle, limité aux personnes que l'utilisateur a le droit de voir (les chauffeurs y figurent avec leur superviseur).
+- **API** : `GET/PUT/DELETE /api/notes`, `GET /api/notes/history`, `POST /api/drivers`, `PUT /api/drivers/<code>` (changer de superviseur), `DELETE /api/drivers/<code>`.
 - **Mobile et tablette (portrait)** : la navigation devient une barre d'onglets fixée en bas de l'écran ; en paysage et sur ordinateur, elle reste dans l'en-tête.
