@@ -15,18 +15,20 @@ rga/
   security.py           HTTPS, CSRF, en-têtes (CSP stricte), cache, compression gzip
   throttle.py           limiteur de tentatives de connexion
   validation.py         validation des lignes suivi / affectation
+  notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
+  pdf.py                PDF des notes (ReportLab)
   site.py               rendu du gabarit HTML (URL publique, version des assets)
   errors.py             erreurs JSON (API) et vraie page 404
   templates/index.html  gabarit de la page d'accueil (SEO)
   rev.py                numéro de révision des données (temps réel)
-  routes/               auth_routes, data_routes, admin_routes, live_routes, carto_routes, site_routes
+  routes/               auth_routes, data_routes, admin_routes, live_routes, notes_routes, carto_routes, site_routes
 static/
   css/app.css
-  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, carto (carte), live (temps réel), main
+  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, carto (carte), notes (menu Note), live (temps réel), main
   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
-tests/                  39 tests (python -m unittest discover -s tests -t .)
+tests/                  134 tests (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
 
@@ -168,3 +170,28 @@ dans le référentiel et n'être pas répétée ; **tout ou rien** (rien n'est �
 ## Cache de `/api/data`
 
 La réponse JSON est gardée en mémoire par révision des données et par périmètre (administrateur ou superviseur), pour que les rechargements simultanés qui suivent une écriture ne relisent pas MongoDB à chaque fois. Toute écriture de l'application change la révision. Une modification **faite à la main** dans MongoDB (référentiel) apparaît au plus tard après 60 s ; `scripts/migrate_to_mongo.py` change la révision lui-même. Le cache est propre à chaque processus gunicorn.
+
+## Notation mensuelle (menu « Note »)
+
+Une note par personne et par mois, sur 20, enregistrée dans la collection `notes` (index unique `mois` + `rôle` + `clé`). Le total et la catégorie sont **toujours recalculés par le serveur** (`rga/notes.py`) : les valeurs envoyées par le navigateur sont ignorées.
+
+| Rôle noté | Calcul de la note /20 |
+|---|---|
+| Superviseur, enquêteur | présence /3 + rentabilité /8 + qualité du travail /5 + 1 point par samedi travaillé (4 points maximum) |
+| Chauffeur | jours travaillés dans le mois ÷ 24 × **120**, plafonné à 120 (note sur 120) |
+
+| Catégorie | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| Note | 0 à 4 | 5 à 10 | 11 à 13 | 14 à 17 | 18 à 20 |
+
+Les catégories sont définies sur 20 : la note d'un chauffeur (sur 120) est classée d'après son équivalent sur 20, c'est-à-dire note × 20 ÷ 120 (par exemple 105 / 120 → 17,5 / 20 → catégorie 3).
+
+Une note décimale reste dans la catégorie de sa partie entière (17,5 → catégorie 3 ; 4,5 → catégorie 0) : on n'arrondit jamais vers le haut.
+
+- **Droits** : l'administrateur note les superviseurs, les chauffeurs et les enquêteurs (il n'est pas noté lui-même). Un superviseur note les chauffeurs et **ses** enquêteurs (ceux dont `code_s` est le sien), jamais les autres superviseurs. Un mois qui n'a pas commencé ne peut pas être noté.
+- **Chauffeurs** : collection `drivers` (codes C01, C02…), sans compte de connexion. L'administrateur les ajoute et les supprime dans le menu « Note » (« Gérer les chauffeurs ») ; supprimer un chauffeur supprime ses notes.
+- **Auteurs** : chaque note enregistre `createdBy` / `createdAt` (premier enregistrement, jamais modifié) et `updatedBy` / `updatedAt` (dernier enregistrement). `createdBy` et `updatedBy` valent `{ code, nom, role }` de la personne connectée (`code` = `admin` pour l'administrateur) ; les dates sont en secondes depuis l'epoch.
+- **Historique** : collection `notes_history`, en ajout seul (aucune route ne la modifie ni ne la supprime). Une entrée par création, modification ou suppression, avec les valeurs `before` / `after`, l'auteur `changedBy` et la date `changedAt`. Supprimer un chauffeur supprime ses notes mais **conserve** leur historique (entrée « supprimée », motif « Chauffeur supprimé »). Enregistrer une note sans rien changer n'ajoute aucune entrée. Consultation : « Historique de cette note » dans la fenêtre de saisie et « Historique du mois » sous la liste (`GET /api/notes/history?mois=AAAA-MM&role=…&cle=…`) ; un superviseur ne voit que les personnes qu'il a le droit de noter.
+- **PDF** : bouton « Télécharger en PDF » (`GET /api/notes/pdf?mois=AAAA-MM`) : résumé par catégorie, puis un tableau par rôle, limité aux personnes que l'utilisateur a le droit de voir.
+- **API** : `GET/PUT/DELETE /api/notes`, `GET /api/notes/history`, `POST /api/drivers`, `DELETE /api/drivers/<code>`.
+- **Mobile et tablette (portrait)** : la navigation devient une barre d'onglets fixée en bas de l'écran ; en paysage et sur ordinateur, elle reste dans l'en-tête.

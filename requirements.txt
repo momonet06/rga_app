@@ -2,3 +2,4 @@ flask>=3.0,<4
 pymongo>=4.7,<5
 openpyxl>=3.1,<4
 gunicorn>=22.0
+reportlab>=4.0,<6
