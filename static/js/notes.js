@@ -1,7 +1,7 @@
 "use strict";
 /* Vue « Note » : notation mensuelle de l'équipe (superviseurs, chauffeurs, enquêteurs), catégories 0 à 4 et export PDF.
    Les totaux et les catégories sont calculés par le serveur : l'aperçu du formulaire ne sert qu'à guider la saisie. */
-const NT={mois:"",d:null,role:"",q:"",open:false,hm:false,reload:true,t:0,cur:null};
+const NT={mois:"",d:null,role:"",q:"",open:false,hm:false,ds:"",reload:true,t:0,cur:null};
 const NROLES=["superviseur","chauffeur","enqueteur"],
  NLAB={superviseur:["Superviseur","Superviseurs"],chauffeur:["Chauffeur","Chauffeurs"],enqueteur:["Enquêteur","Enquêteurs"]};
 const nf=v=>v==null?"—":(+v).toLocaleString("fr-FR",{maximumFractionDigits:2}),
@@ -30,7 +30,7 @@ async function histLoad(el,qs,named){
  catch(x){if(el._t==t)el.textContent=x.message}}
 const histMonth=()=>{const el=$("#nhm .nhx");if(el)histLoad(el,"mois="+NT.d.mois,true)};
 
-function noteReset(){Object.assign(NT,{mois:"",d:null,role:"",q:"",open:false,hm:false,reload:true,cur:null});NT.t++}
+function noteReset(){Object.assign(NT,{mois:"",d:null,role:"",q:"",open:false,hm:false,ds:"",reload:true,cur:null});NT.t++}
 
 /* Chargement : le rendu temps réel (Live → render) ne réécrit pas la vue tant qu'on ne l'a pas demandé, pour ne pas effacer une saisie en cours. */
 async function note(){
@@ -46,7 +46,8 @@ const noteRefresh=()=>{NT.reload=true;return note()};
 
 function noteDraw(){
  const d=NT.d,el=$("#v-note"),adm=ROLE=="admin",done=d.equipe.filter(p=>p.note),
-  roles=NROLES.filter(r=>d.equipe.some(p=>p.role==r)),chs=d.equipe.filter(p=>p.role=="chauffeur");
+  roles=NROLES.filter(r=>d.equipe.some(p=>p.role==r)),chs=d.equipe.filter(p=>p.role=="chauffeur"),sups=d.equipe.filter(p=>p.role=="superviseur"),
+  opts=sel=>sups.map(s=>`<option value="${esc(s.code)}"${s.code==sel?" selected":""}>${esc(s.nom||s.code)}</option>`).join("");
  if(NT.role&&!roles.includes(NT.role))NT.role="";
  const chip=(r,l,n)=>`<button type="button" class="chip" data-nact="role" data-r="${r}" aria-pressed="${NT.role==r}">${l} (${n})</button>`;
  el.innerHTML=`<div class="tools">
@@ -63,14 +64,18 @@ function noteDraw(){
   <div id="nlist"></div></div>
  <details class="card nhm" id="nhm" style="margin-top:14px" ${NT.hm?"open":""}><summary>Historique du mois</summary><div class="nhx"></div></details>
  ${adm?`<details class="card ndrv" id="ndrv" style="margin-top:14px" ${NT.open?"open":""}><summary>Gérer les chauffeurs <small>(${chs.length})</small></summary>
-  <p class="nhint">Les chauffeurs n’ont pas de compte : ajoutez-les ici pour pouvoir les noter. Supprimer un chauffeur supprime aussi ses notes.</p>
-  <form id="ndf" class="ndadd"><input name="nom" maxlength="60" placeholder="Nom du chauffeur" aria-label="Nom du chauffeur" autocomplete="off" required><button class="btn p">+ Ajouter</button></form>
+  <p class="nhint">Les chauffeurs n’ont pas de compte : ajoutez-les ici, avec leur superviseur. Chaque superviseur ne note que ses chauffeurs (il peut en avoir plusieurs, ou aucun). Supprimer un chauffeur supprime aussi ses notes.</p>
+  ${sups.length?`<form id="ndf" class="ndadd"><select name="code_s" aria-label="Superviseur du chauffeur" required><option value="">Superviseur…</option>${opts(NT.ds)}</select>
+   <input name="nom" maxlength="60" placeholder="Nom du chauffeur" aria-label="Nom du chauffeur" autocomplete="off" required><button class="btn p">+ Ajouter</button></form>`
+   :`<p class="nhint">Créez d’abord un superviseur : un chauffeur est toujours rattaché à un superviseur.</p>`}
   <p id="ndr" role="alert" style="color:var(--rd);margin:6px 0 0"></p>
-  <ul class="ndl">${chs.map(p=>`<li><span><b>${esc(p.nom)}</b> <small>${esc(p.code)}</small></span><button class="btn icon d" data-nact="deldrv" data-c="${esc(p.code)}" data-n="${esc(p.nom)}" aria-label="Supprimer le chauffeur ${esc(p.nom)}" title="Supprimer">🗑</button></li>`).join("")}</ul></details>`:""}`;
+  <ul class="ndl">${chs.map(p=>`<li><span class="ndn"><b>${esc(p.nom)}</b> <small>${esc(p.code)}</small></span>
+   <select class="ndsel" data-c="${esc(p.code)}" aria-label="Superviseur de ${esc(p.nom)}">${p.sup?"":`<option value="" selected disabled>Sans superviseur</option>`}${opts(p.sup)}</select>
+   <button class="btn icon d" data-nact="deldrv" data-c="${esc(p.code)}" data-n="${esc(p.nom)}" aria-label="Supprimer le chauffeur ${esc(p.nom)}" title="Supprimer">🗑</button></li>`).join("")}</ul></details>`:""}`;
  noteList();if(NT.hm)histMonth()}
 
 function noteRow(p){
- const n=p.note,sub=[p.code,p.role=="enqueteur"?p.groupe:""].filter(Boolean).join(" · ");
+ const n=p.note,sub=[p.code,p.role!="superviseur"?p.groupe:""].filter(Boolean).join(" · ");
  return `<li class="nrow"><div class="nwho"><b>${esc(p.nom||p.code)}</b><small>${esc(sub)}</small></div>
   <div class="nsc">${n?`<b>${nf(n.total)}</b><span>/ ${nSur(p)}</span><span class="cat k${n.categorie}">Cat. ${n.categorie}</span>`:`<span class="nno">Non noté</span>`}</div>
   <button class="btn${n?"":" p"}" data-nact="edit" data-r="${esc(p.role)}" data-k="${esc(p.cle)}" aria-label="${n?"Modifier la note de":"Noter"} ${esc(p.nom)}">${n?"Modifier":"Noter"}</button></li>`}
@@ -92,7 +97,7 @@ function noteForm(role,cle){
   meta=[n.createdBy?`Créée par ${nWho(n.createdBy)} · ${nWhen(n.createdAt)}`:"",n.updatedBy&&n.updatedAt!==n.createdAt?`Modifiée par ${nWho(n.updatedBy)} · ${nWhen(n.updatedAt)}`:""].filter(Boolean),
   fld=(k,l,mx,st)=>`<label><span>${l} <small>(0 à ${mx})</small></span><input type="number" name="${k}" min="0" max="${mx}" step="${st}" inputmode="${st==1?"numeric":"decimal"}" required value="${esc(n[k]??"")}"></label>`;
  f.innerHTML=`<h3>${NLAB[role][0]} · ${esc(p.nom)}</h3>
-  <p style="margin:0;color:var(--mu)">${esc(nmLabel(d.mois))}${role=="enqueteur"&&p.groupe?" · "+esc(p.groupe):""}</p>
+  <p style="margin:0;color:var(--mu)">${esc(nmLabel(d.mois))}${role!="superviseur"&&p.groupe?" · "+esc(p.groupe):""}</p>
   ${ch?fld("jours","Jours travaillés dans le mois",d.jours_max,1)+`<small class="nhint">Note = jours travaillés ÷ ${d.jours_ref} × ${d.total_chauffeur}, plafonnée à ${d.total_chauffeur}. Catégorie d’après l’équivalent sur ${d.total}.</small>`
    :fld("presence","Présence",B.presence,"any")+fld("rentabilite","Rentabilité",B.rentabilite,"any")+fld("qualite","Qualité du travail",B.qualite,"any")+fld("samedis","Samedis travaillés",d.samedis_max,1)
     +`<small class="nhint">Samedis : 1 point par samedi travaillé, ${B.samedis} points au maximum.</small>`}
@@ -134,14 +139,18 @@ async function notePdf(b){
 
 /* Chauffeurs (administrateur) */
 async function drvAdd(f){
- const nom=f.elements.nom.value.trim(),m=$("#ndr"),b=f.querySelector("button");if(!nom)return;
+ const nom=f.elements.nom.value.trim(),m=$("#ndr"),b=f.querySelector("button");NT.ds=f.elements.code_s.value;if(!nom)return;
  b.disabled=true;m.textContent="";
- try{await api("/api/drivers",{method:"POST",body:JSON.stringify({nom})});NT.open=true;await noteRefresh();$("#ndf input")?.focus()}
+ try{await api("/api/drivers",{method:"POST",body:JSON.stringify({nom,code_s:NT.ds})});NT.open=true;await noteRefresh();$("#ndf input")?.focus()}
  catch(x){m.textContent=x.message;b.disabled=false;FX.shake($("#ndrv"))}}
 async function drvDel(code,nom){
  if(!confirm(`Supprimer le chauffeur « ${nom} » ? Ses notes seront supprimées avec lui.`))return;
  try{await api(`/api/drivers/${encodeURIComponent(code)}`,{method:"DELETE"});NT.open=true;await noteRefresh()}
  catch(x){const m=$("#ndr");if(m)m.textContent=x.message}}
+
+async function drvMove(s){
+ try{await api(`/api/drivers/${encodeURIComponent(s.dataset.c)}`,{method:"PUT",body:JSON.stringify({code_s:s.value})});NT.open=true;await noteRefresh()}
+ catch(x){await noteRefresh();const m=$("#ndr");if(m)m.textContent=x.message}}
 
 /* Actions déléguées (la CSP interdit les gestionnaires en ligne) */
 document.addEventListener("click",e=>{
@@ -154,7 +163,9 @@ document.addEventListener("click",e=>{
  else if(a=="pdf")notePdf(b);
  else if(a=="deldrv")drvDel(b.dataset.c,b.dataset.n)});
 document.addEventListener("input",e=>{if(e.target.id=="nq"){NT.q=e.target.value;noteListD()}});
-document.addEventListener("change",e=>{if(e.target.id=="nm"&&/^\d{4}-\d{2}$/.test(e.target.value))noteMonth(e.target.value)});
+document.addEventListener("change",e=>{
+ if(e.target.id=="nm"&&/^\d{4}-\d{2}$/.test(e.target.value))noteMonth(e.target.value);
+ else if(e.target.classList.contains("ndsel"))drvMove(e.target)});
 document.addEventListener("submit",e=>{if(e.target.id=="ndf"){e.preventDefault();drvAdd(e.target)}});
 document.addEventListener("toggle",e=>{const t=e.target;
  if(t.id=="ndrv")NT.open=t.open;
