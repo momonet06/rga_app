@@ -41,6 +41,10 @@ class Cursor:
         self.docs = sorted(self.docs, key=lambda d: d.get(key), reverse=direction < 0)
         return self
 
+    def limit(self, n):
+        self.docs = self.docs[:n] if n else self.docs
+        return self
+
     def __iter__(self):
         return iter(self.docs)
 
@@ -98,6 +102,7 @@ class Collection:
         if upsert:
             doc = dict(flt)
             doc.update(update.get("$set", {}))
+            doc.update(update.get("$setOnInsert", {}))
             for k, v in update.get("$inc", {}).items():
                 doc[k] = doc.get(k, 0) + v
             self.insert_one(doc)
@@ -143,7 +148,7 @@ class MongoClient:
 
 def install():
     pm = types.ModuleType("pymongo")
-    pm.ASCENDING, pm.MongoClient = 1, MongoClient
+    pm.ASCENDING, pm.DESCENDING, pm.MongoClient = 1, -1, MongoClient
     col = types.ModuleType("pymongo.collation")
     col.Collation = lambda **k: k
     err = types.ModuleType("pymongo.errors")
