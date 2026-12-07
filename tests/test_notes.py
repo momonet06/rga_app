@@ -32,17 +32,23 @@ class BaremeTests(unittest.TestCase):
         self.assertEqual(N.total_chauffeur(0), 0)
         self.assertEqual(N.total_chauffeur(31), 120)      # plafonné à 120
 
-    def test_categorie_chauffeur_sur_equivalent_20(self):
-        # jours -> catégorie (note = jours x 5 ; équivalent sur 20 = note / 6)
-        attendu = {0: 0, 3: 0, 5: 0, 6: 1, 12: 1, 13: 1, 14: 2, 16: 2, 17: 3, 20: 3, 21: 3, 22: 4, 24: 4, 31: 4}
-        for jours, cat in attendu.items():
-            self.assertEqual(N.clean_note("chauffeur", {"jours": jours})["categorie"], cat, jours)
+    def test_chauffeur_sans_categorie(self):
+        self.assertEqual(N.clean_note("chauffeur", {"jours": 20}), {"jours": 20, "total": 100})
+        self.assertIn("categorie", N.clean_note("enqueteur", {"presence": 1, "rentabilite": 1, "qualite": 1, "samedis": 0}))
+
+    def test_jours_limites_au_mois_note(self):
+        self.assertEqual([N.days_in_month(m) for m in ("2026-11", "2026-12", "2026-02", "2028-02", "2100-02")], [30, 31, 28, 29, 28])
+        self.assertEqual(N.clean_note("chauffeur", {"jours": 30}, "2026-11")["jours"], 30)
+        self.assertEqual(N.clean_note("chauffeur", {"jours": 29}, "2028-02")["jours"], 29)        # année bissextile
+        for jours, mois in ((31, "2026-11"), (29, "2026-02"), (30, "2028-02"), (32, "2026-12")):
+            with self.assertRaises(ValidationError, msg=(jours, mois)):
+                N.clean_note("chauffeur", {"jours": jours}, mois)
 
     def test_clean_note_calcule_total_et_categorie(self):
         v = N.clean_note("enqueteur", {"presence": "3", "rentabilite": "6,5", "qualite": 4, "samedis": 3, "total": 99, "categorie": 0})
         self.assertEqual((v["total"], v["categorie"]), (16.5, 3))   # le total envoyé par le client est ignoré
         v = N.clean_note("chauffeur", {"jours": 21})
-        self.assertEqual((v["total"], v["categorie"]), (105, 3))
+        self.assertEqual((v["total"], "categorie" in v), (105, False))
 
     def test_valeurs_refusees(self):
         for role, d in (("superviseur", {"presence": 4, "rentabilite": 1, "qualite": 1, "samedis": 1}),
@@ -142,9 +148,21 @@ class SaisieTests(NotesBase):
 
     def test_chauffeur(self):
         n = self.put(self.c, "chauffeur", self.code, jours=18).get_json()["note"]
-        self.assertEqual((n["jours"], n["total"], n["categorie"]), (18, 90, 3))
+        self.assertEqual((n["jours"], n["total"], "categorie" in n), (18, 90, False))     # pas de catégorie pour les chauffeurs
         n = self.put(self.c, "chauffeur", self.code, jours=24).get_json()["note"]
-        self.assertEqual((n["total"], n["categorie"]), (120, 4))
+        self.assertEqual((n["total"], "categorie" in n), (120, False))
+
+    def test_jours_du_chauffeur_limites_au_mois_selectionne(self):
+        self.assertEqual(self.put(self.c, "chauffeur", self.code, jours=31).status_code, 400)       # novembre : 30 jours
+        self.assertEqual(self.put(self.c, "chauffeur", self.code, jours=30).status_code, 200)
+        r = self.c.put("/api/notes", json={"mois": "2026-12", "role": "chauffeur", "cle": self.code, "jours": 31})   # décembre : 31 jours
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual((self.liste(self.c)["jours_max"], self.c.get("/api/notes?mois=2026-12").get_json()["jours_max"]), (30, 31))
+
+    def test_ancienne_note_de_chauffeur_perd_sa_categorie(self):
+        self.db.notes.insert_one({"mois": MOIS, "role": "chauffeur", "cle": self.code, "jours": 18, "total": 90, "categorie": 3})
+        p = next(p for p in self.liste(self.c)["equipe"] if p["role"] == "chauffeur")
+        self.assertEqual((p["note"]["total"], "categorie" in p["note"]), (90, False))
 
     def test_une_seule_note_par_personne_et_par_mois(self):
         self.put(self.c, "enqueteur", "S01:E1", **self.ENQ)
@@ -258,6 +276,20 @@ class ChauffeursParSuperviseurTests(NotesBase):
         self.assertNotIn("Ancien", self.chauffeurs(self.sup2))
         self.assertEqual(self.c.put("/api/drivers/C09", json={"code_s": "S02"}).status_code, 200)
         self.assertIn("Ancien", self.chauffeurs(self.sup2))
+
+
+class TriTests(NotesBase):
+    def test_tri_par_code_superviseur(self):
+        self.db.interviewers.insert_one({"code_s": "S01", "code": "E10", "nom": "Zed"})
+        self.db.interviewers.insert_one({"code_s": "S01", "code": "E2", "nom": "Amine"})
+        self.c.post("/api/drivers", json={"nom": "Aaa", "code_s": "S02"})
+        self.db.drivers.insert_one({"code": "C09", "nom": "Orphelin"})                       # sans superviseur : à la fin
+        ordre = [(p["role"], p["code"]) for p in self.liste(self.c)["equipe"]]
+        self.assertEqual(ordre, [("superviseur", "S01"), ("superviseur", "S02"),
+                                 ("chauffeur", "C01"), ("chauffeur", "C02"), ("chauffeur", "C09"),          # S01, S02, puis sans superviseur
+                                 ("enqueteur", "E1"), ("enqueteur", "E2"), ("enqueteur", "E10"), ("enqueteur", "E2")])   # S01 : E1, E2, E10 ; puis S02 : E2
+        sups = [p["sup"] for p in self.liste(self.c)["equipe"] if p["role"] == "enqueteur"]
+        self.assertEqual(sups, ["S01", "S01", "S01", "S02"])
 
 
 class HistoriqueTests(NotesBase):
