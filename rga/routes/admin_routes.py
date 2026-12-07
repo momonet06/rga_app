@@ -6,8 +6,11 @@ from flask import Blueprint, jsonify, send_file
 from pymongo import ASCENDING
 from werkzeug.security import generate_password_hash
 
+from pymongo.errors import DuplicateKeyError
+
 from ..auth import admin, set_user_hash
 from ..ctx import cfg, db
+from ..db import CI
 from ..exc import ValidationError
 from .. import clock
 from ..http import body
@@ -50,8 +53,8 @@ def presence():
 @bp.post("/api/users/<code>/password")
 @admin
 def users_pwd(code):
-    if not db.supervisors.count_documents({"code": code}, limit=1):
-        return jsonify(error="Superviseur inconnu"), 404
+    if not (db.supervisors.count_documents({"code": code}, limit=1) or db.observers.count_documents({"code": code}, limit=1)):
+        return jsonify(error="Compte inconnu"), 404
     pw = str(body().get("password") or "").strip()[:256]
     if pw and len(pw) < 8:
         raise ValidationError("8 caractères minimum")
@@ -63,6 +66,58 @@ def users_pwd(code):
 @bp.delete("/api/users/<code>")
 @admin
 def users_del(code):
+    db.users.delete_one({"code": code})
+    return jsonify(ok=True)
+
+
+def _next_observer_code():
+    """Premier code libre « O01 », « O02 »… (jamais celui d'un superviseur ni d'un observateur existant)."""
+    pris = {x["code"] for x in db.observers.find({}, {"code": 1})} | {x["code"] for x in db.supervisors.find({}, {"code": 1})}
+    n = 1
+    while f"O{n:02d}" in pris:
+        n += 1
+    return f"O{n:02d}"
+
+
+@bp.get("/api/observers")
+@admin
+def observers_list():
+    actifs = {u["code"] for u in db.users.find({}, {"code": 1})}
+    return jsonify([{"code": o["code"], "nom": o["nom"], "actif": o["code"] in actifs} for o in db.observers.find().sort("_id", ASCENDING)])
+
+
+@bp.post("/api/observers")
+@admin
+def observers_add():
+    """Crée un compte observateur (lecture seule) avec un mot de passe temporaire, affiché une seule fois."""
+    nom = " ".join(str(body().get("nom", "")).split())
+    if not nom:
+        raise ValidationError("Le nom est obligatoire")
+    if len(nom) > 60:
+        raise ValidationError("Nom trop long (60 caractères maximum)")
+    if db.observers.count_documents({"nom": nom}, limit=1, collation=CI):
+        raise ValidationError("Cet observateur existe déjà")
+    for _ in range(3):
+        code = _next_observer_code()
+        try:
+            db.observers.insert_one({"code": code, "nom": nom})
+            break
+        except DuplicateKeyError:   # deux créations simultanées : on prend le code suivant
+            continue
+    else:
+        raise ValidationError("Création impossible, réessayez")
+    pw = secrets.token_urlsafe(8)
+    set_user_hash(code, generate_password_hash(pw), must_change=True)   # temporaire : à remplacer à la 1re connexion
+    return jsonify(ok=True, code=code, nom=nom, password=pw)
+
+
+@bp.delete("/api/observers/<code>")
+@admin
+def observers_del(code):
+    """Supprime l'observateur et son compte (ses sessions en cours sont invalidées)."""
+    if not db.observers.count_documents({"code": code}, limit=1):
+        return jsonify(error="Inconnu"), 404
+    db.observers.delete_one({"code": code})
     db.users.delete_one({"code": code})
     return jsonify(ok=True)
 

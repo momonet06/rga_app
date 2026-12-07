@@ -55,7 +55,7 @@ def guard(name, rid=None):
     """L'administrateur peut tout ; un superviseur ne touche qu'au `suivi` de ses propres ZDA."""
     if session.get("role") == "admin":
         return
-    if name != "suivi":
+    if session.get("role") != "superviseur" or name != "suivi":   # l'observateur (lecture seule) ne modifie rien
         abort(403)
     if rid is not None:
         row = db.suivi.find_one({"_id": rid}, {"ZDA": 1})
@@ -68,8 +68,8 @@ def guard(name, rid=None):
 def data():
     version = rev.current()   # lu AVANT les données : une écriture survenue entre-temps sera détectée au sondage suivant
     cache = current_app.extensions["rga.data_cache"]
-    # clé = révision + périmètre : l'administrateur voit tout, chaque superviseur seulement ses données
-    key = (version, "admin" if session.get("role") == "admin" else "sup:" + str(session.get("sup")))
+    # clé = révision + périmètre : l'administrateur et l'observateur voient tout, chaque superviseur seulement ses données
+    key = (version, "tout" if session.get("role") in ("admin", "observateur") else "sup:" + str(session.get("sup")))
     hit = cache.get(key)
     if hit is None:
         hit = current_app.json.dumps(build_data(version)).encode("utf-8")

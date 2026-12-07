@@ -33,21 +33,25 @@ def login():
     wait = throttle.retry_after(k_pair, k_acct, k_ip)
     if wait > 0:
         return too_many(wait)
-    ok, role, name, sup, pw_hash, must = False, None, None, None, None, False
+    ok, role, name, sup, pw_hash, must, uid = False, None, None, None, None, False, None
     if ident.lower() == cfg.admin_login:
         ok = check_password_hash(admin_hash(), pw)
         role, name = "admin", "Administrateur"
     else:
+        kind = "superviseur"
         s = db.supervisors.find_one({"code": ident}, collation=CI) if ident else None
+        if not s and ident:   # sinon, compte observateur (lecture seule)
+            s, kind = db.observers.find_one({"code": ident}, collation=CI), "observateur"
         u = get_user(s["code"]) if s else None
         ok = check_password_hash(u["hash"] if u else DUMMY, pw) and bool(u)
         if ok:
-            role, name, sup, pw_hash, must = "superviseur", s["nom"], s["code"], u["hash"], bool(u.get("must_change"))
+            role, name, pw_hash, must, uid = kind, s["nom"], u["hash"], bool(u.get("must_change")), s["code"]
+            sup = s["code"] if kind == "superviseur" else None
     if ok:
         # ne remet à zéro que les compteurs de CET identifiant : jamais celui de l'IP, ni ceux d'un autre compte
         throttle.reset(k_pair)
         throttle.reset(k_acct)
-        begin_session(role, name, sup, pw_hash, must)
+        begin_session(role, name, sup, pw_hash, must, uid)
         if sup:
             mark_presence(sup, login=True)
         return jsonify(session_payload())
@@ -80,11 +84,11 @@ def ping():
 @bp.post("/api/profile/password")
 @auth
 def change_pwd():
-    if session.get("role") != "superviseur":
+    if session.get("role") not in ("superviseur", "observateur"):
         return jsonify(error="Le mot de passe administrateur se modifie dans les variables d’environnement"), 400
     d = body()
     cur, new = str(d.get("current", ""))[:256], str(d.get("new", ""))[:256]
-    code = session["sup"]
+    code = session.get("uid") or session["sup"]
     key = "pw:" + code
     wait = throttle.retry_after(key)
     if wait > 0:
