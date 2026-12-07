@@ -32,6 +32,15 @@ async function api(u,o={}){
  if(!r.ok)throw new Error(ERR_MSG[j.error]||j.error||ERR_HTTP[r.status]||"Erreur");
  return j}
 
+/* Télécharge un PDF protégé par la session (fetch + lien temporaire) : session expirée = retour à la connexion, au lieu de télécharger une réponse d'erreur. */
+async function pdfGet(url,name){
+ let r;
+ try{r=await fetch(url,{credentials:"same-origin"})}catch(e){throw new Error("Connexion impossible")}
+ if(r.status===401){const j=await r.json().catch(()=>({}));endSession(j.expired?"expired":"invalid");return false}
+ if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(ERR_MSG[j.error]||j.error||ERR_HTTP[r.status]||"Téléchargement impossible")}
+ const u=URL.createObjectURL(await r.blob()),a=document.createElement("a");
+ a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);return true}
+
 function show(ok){$("#login").hidden=ok;$("#app").hidden=!ok;FX.screen(ok?$("#app"):$("#login"),!ok)}
 
 /* Ferme la session côté navigateur : efface toutes les données affichées puis revient à l'écran de connexion. */

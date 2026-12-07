@@ -64,6 +64,8 @@ mn.addEventListener("keydown",e=>{const L=mitems(),i=L.indexOf(document.activeEl
  if(e.key=="ArrowDown")n=(i+1)%L.length;else if(e.key=="ArrowUp")n=(i-1+L.length)%L.length;else if(e.key=="Home")n=0;else if(e.key=="End")n=L.length-1;
  if(n>=0){e.preventDefault();L[n].focus()}});
 mn.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
+mn.querySelectorAll("[data-manual]").forEach(b=>b.onclick=async()=>{const r=b.dataset.manual;$("#err").textContent="";
+ try{await pdfGet("/api/manual/"+r,r=="admin"?"manuel_administrateur.pdf":"manuel_superviseur.pdf")}catch(e){$("#err").textContent=e.message}});
 ["f1","f2","fd"].forEach(i=>$("#"+i).oninput=render);
 $("#zq").oninput=debounce(tzdaRender,200);$("#zs").oninput=tzdaRender;   // recherche/statut : seul le tableau est recalculé
 $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
