@@ -17,7 +17,7 @@ rga/
   validation.py         validation des lignes suivi / affectation
   notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
   pdf.py                PDF des notes (ReportLab)
-  manual.py             manuels d'utilisation en PDF (administrateur, superviseur)
+  manual.py             manuels d'utilisation en PDF (administrateur, superviseur, observateur)
   site.py               rendu du gabarit HTML (URL publique, version des assets)
   errors.py             erreurs JSON (API) et vraie page 404
   templates/index.html  gabarit de la page d'accueil (SEO)
@@ -29,7 +29,7 @@ static/
   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
-tests/                  152 tests (python -m unittest discover -s tests -t .)
+tests/                  171 tests (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
 
@@ -202,4 +202,13 @@ Une note décimale reste dans la catégorie de sa partie entière (17,5 → cat�
 
 Menu utilisateur (avatar) › sous « Mon profil » : **Manuel de l'administrateur (PDF)** (réservé à l'administrateur) et **Manuel du superviseur (PDF)**. L'administrateur peut télécharger les deux (il transmet celui du superviseur) ; un superviseur ne peut télécharger que le sien (`GET /api/manual/superviseur` ; l'autre répond 403).
 
-Le contenu est écrit dans `rga/manual.py` (fonction `contenu`) : le modifier suffit à mettre les manuels à jour, ils sont générés à chaque téléchargement. La durée d'inactivité de la session y est lue dans la configuration (`SESSION_IDLE_SECONDS`). Les polices PDF standard ne rendent que les caractères Latin : pas d'émojis ni de flèches dans les manuels (un test le vérifie).
+Le contenu est écrit dans `rga/manual.py` (fonction `contenu`) : le modifier suffit à mettre les manuels à jour, ils sont générés à chaque téléchargement. La durée d'inactivité de la session y est lue dans la configuration (`SESSION_IDLE_SECONDS`). Les polices PDF standard ne rendent que les caractères Latin : pas d'émojis ni de flèches dans les manuels (un test le vérifie).
+
+## Compte observateur (lecture seule)
+
+Un **observateur** consulte le **tableau de bord** (sans la carte « Statut des connexions ») et la **cartographie** de l'ensemble du gouvernorat, et ne peut rien modifier.
+
+- **Création** : l'administrateur, menu « Comptes » › rubrique « Observateurs » › nom › « + Ajouter ». L'application crée l'identifiant (`O01`, `O02`…, jamais le code d'un superviseur) et affiche **une seule fois** un mot de passe temporaire, à remplacer à la première connexion. L'administrateur peut ensuite réinitialiser le mot de passe, désactiver le compte ou supprimer l'observateur (`GET/POST /api/observers`, `DELETE /api/observers/<code>`, `POST /api/users/<code>/password`, `DELETE /api/users/<code>`).
+- **Données** : collection `observers` (`code`, `nom`) ; le mot de passe est dans `users`, comme pour les superviseurs. Les observateurs n'apparaissent pas dans « Statut des connexions ».
+- **Sécurité** : le refus est appliqué **côté serveur**, pour toutes les routes, par une liste fermée dans `rga/auth.py` (`OBSERVER_OK`) : un observateur ne peut appeler que `GET /api/data`, `GET /api/carto`, `GET /api/changes`, `POST /api/ping`, `POST /api/profile/password` et `GET /api/manual/observateur`. Tout le reste (suivi, affectations, notes, chauffeurs, comptes, export, présence) répond **403**, même si une nouvelle route était ajoutée plus tard sans y penser. Les menus masqués dans l'interface (`data-roles`) ne sont qu'un confort.
+- **Manuel** : « Manuel de l'observateur (PDF) » dans le menu utilisateur (l'administrateur télécharge aussi celui-ci pour le transmettre).
