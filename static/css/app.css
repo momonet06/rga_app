@@ -273,8 +273,7 @@ dialog form{display:grid;gap:12px}
 .nchips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{border:1px solid var(--bd);background:var(--card);color:var(--mu);border-radius:999px;padding:6px 12px;min-height:36px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .chip[aria-pressed=true]{background:var(--ac-soft);border-color:var(--ac);color:var(--tx)}
-.ng h4{margin:14px 0 2px;font-size:13px;color:var(--mu);text-transform:uppercase;letter-spacing:.4px}.ng h4 small{font-weight:500}
-.ng ul,.ndl{list-style:none;margin:0;padding:0}
+.ndl{list-style:none;margin:0;padding:0}
 .nrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--bd)}.nrow:last-child{border-bottom:0}
 .nwho{grid-column:1;min-width:0}.nwho b,.nwho small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.nwho small{color:var(--mu);font-size:12px}
 .nsc{grid-column:1;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}.nsc b{font-size:20px;font-variant-numeric:tabular-nums}
@@ -284,7 +283,6 @@ dialog form{display:grid;gap:12px}
 .nempty,.nhint{color:var(--mu);font-size:13px;margin:8px 0}
 .nprev{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:34px;padding:8px 12px;border-radius:10px;background:var(--hover);border:1px solid var(--bd)}.nprev b{font-size:20px}
 .nbtns{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.nbtns span{margin-right:auto}
-.ndrv summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center;gap:6px}.ndrv summary small{color:var(--mu);font-weight:500}
 .ndadd{display:flex;flex-wrap:wrap;gap:8px}.ndadd input{flex:1 1 160px;min-width:0}.ndadd select{flex:1 1 100%}
 .ndl li{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) auto;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)}.ndn{min-width:0;overflow-wrap:anywhere}.ndsel{min-width:0;width:100%}.ndl li:last-child{border-bottom:0}.ndl small{color:var(--mu)}
 
@@ -296,6 +294,20 @@ dialog form{display:grid;gap:12px}
 .nhi{padding:8px 0;border-bottom:1px solid var(--bd);font-size:13px}.nhi:last-child{border-bottom:0}
 .nhh span,.nhw,.nhw small{color:var(--mu)}.nhd{margin-top:2px}
 .nmeta{margin:0}
+
+/* ── Rubriques repliables (Superviseurs, Chauffeurs, Enquêteurs) : emoji + jaune foncé ── */
+:root{--gold:#7A5700}
+:root[data-theme=dark]{--gold:#E3B341}
+.ngrp{margin-top:10px}
+.ngrp>summary,.ndrv>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 12px;border-radius:10px;font-weight:700;color:var(--gold);
+ background:color-mix(in srgb,var(--gold) 12%,var(--card));border:1px solid color-mix(in srgb,var(--gold) 40%,var(--card))}
+.ngrp>summary::-webkit-details-marker,.ndrv>summary::-webkit-details-marker{display:none}
+.ngrp>summary::after,.ndrv>summary::after{content:"";margin-left:auto;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .2s}
+.ngrp[open]>summary::after,.ndrv[open]>summary::after{transform:rotate(-135deg)}
+.ngrp>summary small,.ndrv>summary small{font-weight:500;color:var(--gold)}
+.ne{font-size:20px;line-height:1}
+.ngrp ul{list-style:none;margin:0;padding:0 2px}
+.nsub{padding:12px 0 2px;font-size:12px;font-weight:700;color:var(--mu);text-transform:uppercase;letter-spacing:.3px}
 
 /* Téléphone et tablette en portrait : la navigation devient une barre d'onglets fixée en bas de l'écran (accessible au pouce).
    Le haut de l'écran ne garde que le logo, le thème et le menu utilisateur. Les onglets se partagent la largeur à parts égales
