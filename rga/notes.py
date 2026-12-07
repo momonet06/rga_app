@@ -1,15 +1,15 @@
 """Notation mensuelle de l'équipe : barèmes, catégories et validation (logique pure, sans Flask ni MongoDB).
 
 Rôles notés : superviseur, chauffeur, enquêteur (l'administrateur note, il n'est pas noté).
-Superviseurs et enquêteurs sont notés sur 20, les chauffeurs sur 120.
+Superviseurs et enquêteurs sont notés sur 20 et classés par catégorie ; les chauffeurs sont notés sur 120, sans catégorie.
 
   superviseur / enquêteur : présence /3 + rentabilité /8 + qualité du travail /5 + samedis travaillés (1 pt par samedi, 4 pts max)
-  chauffeur               : (jours travaillés dans le mois / 24) x 120, plafonné à 120
+  chauffeur               : (jours travaillés dans le mois / 24) x 120, plafonné à 120 ; jours travaillés <= nombre de jours du mois
 
 Catégories : 0 = 0 à 4 · 1 = 5 à 10 · 2 = 11 à 13 · 3 = 14 à 17 · 4 = 18 à 20.
-Les catégories sont définies sur 20 : la note d'un chauffeur (sur 120) est classée d'après son équivalent sur 20 (note x 20 / 120).
 Une note décimale reste dans la catégorie de son entier inférieur (17,5 -> catégorie 3 ; 4,5 -> catégorie 0) : on n'arrondit jamais vers le haut.
 """
+import calendar
 import datetime as dt
 import math
 import re
@@ -26,23 +26,29 @@ TOTAL_CHAUFFEUR = 120    # note maximale des chauffeurs
 BAREME = {"presence": 3, "rentabilite": 8, "qualite": 5, "samedis": 4}   # points maximum (samedis : 1 point par samedi)
 SAMEDIS_MAX = 5          # un mois compte au plus 5 samedis ; seuls 4 points sont attribués
 JOURS_REF = 24           # jours de travail de référence d'un mois pour les chauffeurs
-JOURS_MAX = 31
+JOURS_MAX = 31           # plafond absolu ; la saisie est limitée au nombre de jours du mois noté (days_in_month)
 CATEGORIES = ((0, 0, 4), (1, 5, 10), (2, 11, 13), (3, 14, 17), (4, 18, 20))   # (numéro, de, à)
 
 TUNIS = dt.timezone(dt.timedelta(hours=1))   # Africa/Tunis : UTC+1 toute l'année
 MOIS = ("Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre")
 
 
-def categorie(total, sur=TOTAL):
-    """Catégorie d'une note `total` donnée sur `sur` points (les seuils sont définis sur 20 ; comparaison sans division, donc sans erreur d'arrondi)."""
+def categorie(total):
+    """Catégorie d'une note sur 20 (superviseurs et enquêteurs uniquement)."""
     for num, lo, _ in reversed(CATEGORIES):
-        if total * TOTAL >= lo * sur:
+        if total >= lo:
             return num
     return 0
 
 
 def month_now(epoch):
     return dt.datetime.fromtimestamp(epoch, TUNIS).strftime("%Y-%m")
+
+
+def days_in_month(mois):
+    """Nombre de jours du mois « AAAA-MM » (28 à 31, années bissextiles comprises)."""
+    y, m = mois.split("-")
+    return calendar.monthrange(int(y), int(m))[1]
 
 
 def month_label(mois):
@@ -87,12 +93,12 @@ def total_chauffeur(jours):
     return round(min(TOTAL_CHAUFFEUR, jours / JOURS_REF * TOTAL_CHAUFFEUR), 2)
 
 
-def clean_note(role, d):
-    """Valide la saisie et renvoie les champs à enregistrer, avec le total et la catégorie calculés ici (jamais fournis par le client)."""
+def clean_note(role, d, mois=None):
+    """Valide la saisie et renvoie les champs à enregistrer, avec le total (et la catégorie, sauf chauffeurs) calculés ici (jamais fournis par le client).
+    `mois` (AAAA-MM) limite les jours travaillés d'un chauffeur au nombre de jours de ce mois."""
     if role == "chauffeur":
-        out = {"jours": _num(d.get("jours"), "Jours travaillés", JOURS_MAX, integer=True)}
+        out = {"jours": _num(d.get("jours"), "Jours travaillés", days_in_month(mois) if mois else JOURS_MAX, integer=True)}
         out["total"] = total_chauffeur(out["jours"])
-        out["categorie"] = categorie(out["total"], TOTAL_CHAUFFEUR)
     else:
         out = {"presence": _num(d.get("presence"), "Présence", BAREME["presence"]),
                "rentabilite": _num(d.get("rentabilite"), "Rentabilité", BAREME["rentabilite"]),

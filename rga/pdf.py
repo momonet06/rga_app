@@ -57,7 +57,8 @@ def build(mois, equipe, auteur, maintenant):
     story.append(Spacer(1, 6))
 
     notes = [p["note"] for p in equipe if p.get("note")]
-    comptes = {c: sum(1 for n in notes if n["categorie"] == c) for c, _, _ in N.CATEGORIES}
+    classes = [p["note"] for p in equipe if p.get("note") and p["role"] != "chauffeur"]   # les chauffeurs n'ont pas de catégorie
+    comptes = {c: sum(1 for n in classes if n["categorie"] == c) for c, _, _ in N.CATEGORIES}
     resume = [[Paragraph("<b>Notés</b>", mid)] + [Paragraph(f"<b>Cat. {c}</b><br/>{lo}–{hi} pts", mid) for c, lo, hi in N.CATEGORIES],
               [Paragraph(f"<b>{len(notes)} / {len(equipe)}</b>", mid)] + [Paragraph(f"<b>{comptes[c]}</b>", mid) for c, _, _ in N.CATEGORIES]]
     rt = Table(resume, colWidths=[30 * mm] + [30 * mm] * 5, hAlign="LEFT")
@@ -72,8 +73,8 @@ def build(mois, equipe, auteur, maintenant):
         story.append(Paragraph(f"{_t(N.PLURALS[role])} ({len(membres)})", h2))
         chauffeur, enq = role == "chauffeur", role == "enqueteur"
         if chauffeur:
-            cols = ["Nom", "Superviseur", "Jours travaillés\n(sur 24)", f"Note /{N.TOTAL_CHAUFFEUR}", "Catégorie"]
-            widths = [56 * mm, 40 * mm, 32 * mm, 28 * mm, 24 * mm]
+            cols = ["Nom", "Superviseur", f"Jours travaillés\n(sur {N.days_in_month(mois)} jours)", f"Note /{N.TOTAL_CHAUFFEUR}"]
+            widths = [64 * mm, 44 * mm, 38 * mm, 34 * mm]
         else:
             cols = ["Nom"] + (["Superviseur"] if enq else []) + ["Présence\n/3", "Rentabilité\n/8", "Qualité\n/5", "Samedis\n(pts /4)", "Note\n/20", "Cat."]
             widths = ([46 * mm, 30 * mm] if enq else [76 * mm]) + [18 * mm, 20 * mm, 16 * mm, 18 * mm, 16 * mm, 12 * mm]
@@ -83,10 +84,10 @@ def build(mois, equipe, auteur, maintenant):
                  ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
         for i, p in enumerate(membres, 1):
             n = p.get("note")
-            cat = Paragraph(f'<font color="{CAT_COLORS[n["categorie"]]}"><b>{n["categorie"]}</b></font>', mid) if n else Paragraph("—", mid)
+            cat = Paragraph(f'<font color="{CAT_COLORS[n["categorie"]]}"><b>{n["categorie"]}</b></font>', mid) if n and not chauffeur else Paragraph("—", mid)
             tot = Paragraph(f"<b>{_n(n['total'])}</b>" if n else "Non noté", mid)
             if chauffeur:
-                rows.append([Paragraph(_t(p["nom"]), cell), Paragraph(_t(p.get("groupe")), cell), Paragraph(_n(n["jours"]) if n else "—", mid), tot, cat])
+                rows.append([Paragraph(_t(p["nom"]), cell), Paragraph(_t(p.get("groupe")), cell), Paragraph(_n(n["jours"]) if n else "—", mid), tot])
             else:
                 vals = [Paragraph(_n(n[k]) if n else "—", mid) for k in ("presence", "rentabilite", "qualite")]
                 sat = Paragraph(f"{n['samedis']} ({min(n['samedis'], N.BAREME['samedis'])})" if n else "—", mid)
@@ -99,7 +100,7 @@ def build(mois, equipe, auteur, maintenant):
 
     lg = [Paragraph("<b>Catégories</b> : " + " · ".join(f"{c} = {lo} à {hi} pts" for c, lo, hi in N.CATEGORIES), sub),
           Paragraph("Superviseurs et enquêteurs : présence /3 + rentabilité /8 + qualité du travail /5 + 1 pt par samedi travaillé (4 max). "
-                    f"Chauffeurs : jours travaillés / {N.JOURS_REF} × {N.TOTAL_CHAUFFEUR}, plafonné à {N.TOTAL_CHAUFFEUR} ; catégorie d'après l'équivalent sur {N.TOTAL} (note × {N.TOTAL} / {N.TOTAL_CHAUFFEUR}).", sub)]
+                    f"Chauffeurs : jours travaillés / {N.JOURS_REF} × {N.TOTAL_CHAUFFEUR}, plafonné à {N.TOTAL_CHAUFFEUR} ; ils ne sont pas classés par catégorie.", sub)]
     story += [Spacer(1, 10), KeepTogether(lg)]
 
     def pied(canvas, d):
