@@ -5,7 +5,7 @@ import os
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER
+from reportlab.lib.enums import TA_CENTER,TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
@@ -38,7 +38,7 @@ def build(mois, equipe, auteur, maintenant):
     ss = getSampleStyleSheet()
     h1 = ParagraphStyle("h1", parent=ss["Title"], fontSize=17, leading=21, textColor=GREEN, alignment=0, spaceAfter=2)
     sub = ParagraphStyle("sub", parent=ss["Normal"], fontSize=9, leading=12, textColor=colors.HexColor("#5A675C"))
-    sub_centre = ParagraphStyle("sub_centre", parent=sub, alignment=TA_CENTER)
+    sub_centre = ParagraphStyle("sub_centre", parent=sub, alignment=TA_RIGHT)
     h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12, leading=15, textColor=GREEN, spaceBefore=12, spaceAfter=5)
     cell = ParagraphStyle("cell", parent=ss["Normal"], fontSize=9, leading=11)
     head = ParagraphStyle("head", parent=cell, textColor=colors.white, fontName="Helvetica-Bold", alignment=TA_CENTER, fontSize=8)
