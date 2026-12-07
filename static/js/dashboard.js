@@ -69,10 +69,10 @@ function tzdaRender(){
  $("#tzda").innerHTML="<tr><th>ZDA<th>Secteur<th>Délégation<th class=n>Prévu<th class=n>Réalisé<th>Avancement<th>Statut"+L.slice(0,LIM).map(z=>{const r=byZ[z.code]||0,s=st(z);return`<tr><td>${esc(z.code)}<td>${esc(z.snom)}<td>${esc(z.dnom)}<td class=n>${esc(z.expl)}<td class=n>${r}<td><div class=bar><i style="width:${pc(r,z.expl)}%"></i></div><td><span class="tag ${s=="Terminée"?"t1":s=="En cours"?"t2":""}">${s}</span>`}).join("")+
   (L.length>LIM?`<tr><td colspan=7 style="color:var(--mu)">Affichage de ${LIM} ZDA sur ${fmt(L.length)} : affinez la recherche ou le statut pour voir les autres.`:"")}
 
-/* Card « Enquêteurs par superviseur » (administrateur) : calculée côté navigateur à partir de ref.supervisors / ref.interviewers,
+/* Card « Enquêteurs par superviseur » (administrateur et observateur) : calculée côté navigateur à partir de ref.supervisors / ref.interviewers,
    que l'administrateur reçoit en entier. */
 function supCount(){
- const el=$("#csup");if(!el||ROLE!="admin")return;
+ const el=$("#csup");if(!el||!["admin","observateur"].includes(ROLE))return;
  const N={};D.ref.interviewers.forEach(i=>N[i.code_s]=(N[i.code_s]||0)+1);
  const L=D.ref.supervisors.map(s=>({nom:s.nom,code:s.code,n:N[s.code]||0})).sort((a,b)=>b.n-a.n||a.nom.localeCompare(b.nom,"fr"));
  const known=new Set(D.ref.supervisors.map(s=>s.code)),orph=D.ref.interviewers.filter(i=>!known.has(i.code_s)).length,tot=D.ref.interviewers.length;

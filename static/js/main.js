@@ -9,10 +9,11 @@ $("#lf").onsubmit=async e=>{
 
 function enter(s){
  show(s.ok);if(!s.ok)return;
- ME=s;ROLE=s.role;const rl=ROLE=="admin"?"Accès complet":"Superviseur";
+ ME=s;ROLE=s.role;const rl=ROLE=="admin"?"Accès complet":ROLE=="observateur"?"Observateur (lecture seule)":"Superviseur";
  $("#uname").textContent=$("#uname2").textContent=s.name;$("#urole").textContent=$("#urole2").textContent=rl;
  $("#av").textContent=s.name.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join("");
  document.querySelectorAll(".adm").forEach(e=>e.classList.toggle("hide",ROLE!="admin"));
+ document.querySelectorAll("[data-roles]").forEach(e=>e.classList.toggle("hide",!e.dataset.roles.split(" ").includes(ROLE)));   // menus propres à certains rôles
  IDLE_S=s.idle_max||300;Idle.start(IDLE_S);setM(false);
  if(s.must_change){forcePw(()=>{ME.must_change=false;startApp()});return}   // mot de passe temporaire : changement obligatoire d'abord
  startApp()}
@@ -33,7 +34,7 @@ function skelOn(v){
   d.classList.add("loading");
   $("#kpis").innerHTML=Array.from({length:10},()=>`<div class="card kpi">${sk("sk-t")}<b class="sk sk-n"></b></div>`).join("");
   $("#tdel").innerHTML=skRows(5,4);$("#tzda").innerHTML=skRows(7,8);
-  if(ROLE=="admin")["cpres","csup"].forEach(i=>$("#"+i).innerHTML=sk("sk-h")+sk("sk-l",3));
+  (ROLE=="admin"?["cpres","csup"]:ROLE=="observateur"?["csup"]:[]).forEach(i=>$("#"+i).innerHTML=sk("sk-h")+sk("sk-l",3));
   return}
  const el=$("#v-"+v);if(!el||el.querySelector(".sk"))return;
  el.innerHTML=`<div class="tools">${sk("sk-btn")}${sk("sk-in")}</div>`+(v=="carto"
@@ -65,7 +66,7 @@ mn.addEventListener("keydown",e=>{const L=mitems(),i=L.indexOf(document.activeEl
  if(n>=0){e.preventDefault();L[n].focus()}});
 mn.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>go(b.dataset.go));
 mn.querySelectorAll("[data-manual]").forEach(b=>b.onclick=async()=>{const r=b.dataset.manual;$("#err").textContent="";
- try{await pdfGet("/api/manual/"+r,r=="admin"?"manuel_administrateur.pdf":"manuel_superviseur.pdf")}catch(e){$("#err").textContent=e.message}});
+ try{await pdfGet("/api/manual/"+r,"manuel_"+({admin:"administrateur"}[r]||r)+".pdf")}catch(e){$("#err").textContent=e.message}});
 ["f1","f2","fd"].forEach(i=>$("#"+i).oninput=render);
 $("#zq").oninput=debounce(tzdaRender,200);$("#zs").oninput=tzdaRender;   // recherche/statut : seul le tableau est recalculé
 $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
@@ -96,6 +97,8 @@ document.addEventListener("click",e=>{
  else if(a=="chpw")chPw();
  else if(a=="setpw")setPw(b.dataset.c);
  else if(a=="offpw")offPw(b.dataset.c);
+ else if(a=="addobs")addObs();
+ else if(a=="delobs")delObs(b.dataset.c,b.dataset.n);
  else if(a=="pwclose")$("#pwdlg").close();
  else if(a=="pwcopy")pwCopy();
  else if(a=="stay")Idle.stay();
