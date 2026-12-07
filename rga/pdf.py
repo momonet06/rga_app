@@ -47,7 +47,7 @@ def build(mois, equipe, auteur, maintenant):
     logo = os.path.join(BASE, "static", "assets", "logo.png")
     titre = [Paragraph("RGA 2026/2027 – CRDA Nabeul", h1),
              Paragraph(f"<b>Notes mensuelles – {_t(N.month_label(mois))}</b>", ParagraphStyle("m", parent=sub, fontSize=12, leading=15, textColor=colors.black)),
-             Paragraph(f"Établi le {maintenant:%d/%m/%Y à %H:%M} par {_t(auteur=="Administrateur"?"Le Responsable Régional":auteur)}", sub)]
+             Paragraph(f"Établi le {maintenant:%d/%m/%Y à %H:%M} par {_t(auteur)}", sub)]
     try:
         entete = Table([[Image(logo, width=14 * mm, height=15 * mm), titre]], colWidths=[20 * mm, None])
         entete.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
@@ -100,7 +100,8 @@ def build(mois, equipe, auteur, maintenant):
 
     lg = [Paragraph("<b>Catégories</b> : " + " · ".join(f"{c} = {lo} à {hi} pts" for c, lo, hi in N.CATEGORIES), sub),
           Paragraph("Superviseurs et Enquêteurs : Présence /3 + Rentabilité /8 + Qualité /5 + 1 pt par samedi travaillé (4 max). "
-                    f"Chauffeurs : jours travaillés / {N.JOURS_REF} × {N.TOTAL_CHAUFFEUR}, plafonné à {N.TOTAL_CHAUFFEUR}.", sub)]
+                    f"Chauffeurs : jours travaillés / {N.JOURS_REF} × {N.TOTAL_CHAUFFEUR}, plafonné à {N.TOTAL_CHAUFFEUR}.", sub),
+         Paragraph("<b style='text-align:center;'>Signature</b>",sub)]
     story += [Spacer(1, 10), KeepTogether(lg)]
 
     def pied(canvas, d):
