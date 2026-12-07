@@ -503,7 +503,7 @@ class PresenceTests(Base):
     def test_dashboard_card_markup_is_admin_only(self):
         html = self.c.get("/").get_data(as_text=True)
         self.assertRegex(html, r'<div class="card adm" id="cpres"')
-        self.assertRegex(html, r'<div class="card adm" id="csup"')   # enquêteurs par superviseur
+        self.assertRegex(html, r'<div class="card" id="csup" data-roles="admin observateur"')   # enquêteurs par superviseur
 
     def test_dates_are_displayed_in_tunisia_time(self):
         root = os.path.join(os.path.dirname(__file__), "..", "static", "js")
