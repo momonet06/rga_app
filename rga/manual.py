@@ -18,9 +18,9 @@ from . import notes as N
 from .config import BASE
 from .pdf import CAT_COLORS, GREEN, GRID, SOFT, _t
 
-ROLES = ("admin", "superviseur")
-TITRES = {"admin": "Manuel de l'administrateur", "superviseur": "Manuel du superviseur"}
-FICHIERS = {"admin": "manuel_administrateur.pdf", "superviseur": "manuel_superviseur.pdf"}
+ROLES = ("admin", "superviseur", "observateur")
+TITRES = {"admin": "Manuel de l'administrateur", "superviseur": "Manuel du superviseur", "observateur": "Manuel de l'observateur"}
+FICHIERS = {"admin": "manuel_administrateur.pdf", "superviseur": "manuel_superviseur.pdf", "observateur": "manuel_observateur.pdf"}
 GOLD = colors.HexColor("#7A5700")
 
 
@@ -35,7 +35,94 @@ def _minutes(sec):
 
 
 # ---------------------------------------------------------------------------------------------------------------- contenu
+def _lecture(role):
+    """Chapitres « Tableau de bord » (4) et « Cartographie » (5), communs aux trois manuels."""
+    adm, obs = role == "admin", role == "observateur"
+    B = []
+    add = B.append
+    # 4 ------------------------------------------------------------------------------------------------- Tableau de bord
+    add(("h1", "4. Tableau de bord"))
+    add(("p", "C'est la page d'accueil. En haut, les **filtres** : **Du** et **Au** (période), **Délégation**, et le bouton **Réinitialiser** pour tout remettre à zéro. "
+              "Tous les chiffres et graphiques se recalculent selon ces filtres."
+              + (" Vous consultez les données de l'ensemble du gouvernorat." if role != "superviseur" else " Vous ne voyez que les ZDA qui vous sont affectées.")))
+    add(("table", ["Indicateur", "Signification"], [
+        ["Taux d'avancement", "Entretiens réalisés par rapport aux entretiens prévus."],
+        ["Entretiens réalisés / prévus", "Entretiens approuvés saisis dans le suivi, et objectif de la zone."],
+        ["Reste à réaliser", "Entretiens prévus moins entretiens réalisés."],
+        ["ZDA touchées / affectées", "Nombre de ZDA où au moins un entretien est saisi, sur le nombre de ZDA affectées."],
+        ["Enquêteurs actifs", "Enquêteurs ayant au moins un entretien dans la période."],
+        ["Moyenne / jour", "Entretiens par jour de travail."],
+        ["Jours restants (estim.)", "Estimation du temps nécessaire au rythme actuel."],
+        ["Dernière saisie", "Date de la dernière saisie du suivi."],
+    ], [58, 112]))
+    if adm:
+        add(("ul", ["**Statut des connexions** : indique quels superviseurs sont en ligne, leur dernier accès et leur dernière connexion (heure de Tunis).",
+                    "**Enquêteurs par superviseur** : nombre d'enquêteurs rattachés à chaque superviseur."]))
+    elif obs:
+        add(("ul", ["**Enquêteurs par superviseur** : nombre d'enquêteurs rattachés à chaque superviseur. (Le statut des connexions des superviseurs n'est pas affiché pour un observateur.)"]))
+    add(("ul", ["**Graphiques** : entretiens par jour et cumul, prévu et réalisé par délégation, entretiens par enquêteur, statut des ZDA.",
+                "**Avancement par délégation** : tableau récapitulatif.",
+                "**Détail par ZDA** : tableau avec une zone de **Recherche** (n° de ZDA, secteur) et un filtre de **Statut** : "
+                "Terminée (objectif atteint), En cours, Non démarrée."]))
+
+    # 5 -------------------------------------------------------------------------------------------------------- Cartographie
+    add(("h1", "5. Cartographie"))
+    add(("p", "La carte affiche les ZDA et leur **avancement** : plus la couleur est avancée, plus la part d'entretiens approuvés est grande ; une ZDA terminée "
+              "(100 %) a un contour épaissi. Les étiquettes (numéro de ZDA, entretiens, pourcentage) apparaissent quand on **zoome**."))
+    add(("ul", ["Filtrez avec **Délégation** et **Recherche** (n° de ZDA, secteur).",
+                "Touchez ou cliquez une ZDA pour ouvrir sa fiche ; sur ordinateur, le survol la met en évidence.",
+                "Sous la carte, la liste **Avancement par ZDA** donne les entretiens approuvés sur le prévu."]))
+    return B
+
+
+def _observateur(idle_seconds, max_seconds):
+    B = []
+    add = B.append
+    add(("h1", "1. Présentation"))
+    add(("p", "L'application **RGA Nabeul** permet au CRDA de Nabeul de suivre l'avancement des entretiens du Recensement Général de l'Agriculture 2026/2027 "
+              "dans le gouvernorat de Nabeul. Elle s'utilise dans un navigateur, sur ordinateur, tablette ou téléphone : il n'y a rien à installer."))
+    add(("p", "Votre compte est un compte **observateur** : il sert à **consulter**, rien de plus."))
+    add(("table", ["Vous pouvez", "Vous ne pouvez pas"], [
+        ["Consulter le **tableau de bord** de l'ensemble du gouvernorat", "Saisir ou modifier le suivi, les affectations ou les notes"],
+        ["Consulter la **cartographie** des ZDA", "Voir le statut des connexions des superviseurs"],
+        ["Changer votre mot de passe", "Créer des comptes ni exporter les données"],
+    ], [85, 85]))
+    add(("h1", "2. Se connecter et se déconnecter"))
+    add(("etapes", ["Ouvrez l'adresse de l'application dans votre navigateur.",
+                    "Saisissez votre **identifiant** (par exemple O01, communiqué par l'administrateur) et votre **mot de passe**, puis touchez **Se connecter**.",
+                    "À votre **première connexion**, l'application vous demande de remplacer le mot de passe temporaire par un mot de passe personnel (8 caractères minimum).",
+                    "Pour vous déconnecter : touchez votre avatar (en haut à droite), puis **Déconnexion**."]))
+    add(("astuce", "**Mot de passe oublié ?** Demandez à l'administrateur de le réinitialiser : il vous en donnera un nouveau, temporaire, à remplacer dès la connexion suivante."))
+    add(("ul", [f"**Sécurité** : sans activité de votre part, la session se ferme après **{_minutes(idle_seconds)}**. Un avertissement apparaît 30 secondes avant, "
+                f"avec le bouton **Rester connecté**. Au bout de {int(max_seconds // 3600)} heures au maximum, une nouvelle connexion est de toute façon demandée.",
+                "Après plusieurs mots de passe erronés, la connexion est **bloquée temporairement** : patientez avant de réessayer."]))
+    add(("h1", "3. Découvrir l'écran"))
+    add(("p", "**Barre de navigation.** Sur ordinateur, elle se trouve en haut de l'écran. Sur **téléphone et tablette tenus à la verticale**, elle devient une "
+              "barre d'onglets en bas de l'écran. Vous disposez de deux menus :"))
+    add(("table", ["Menu", "À quoi il sert"], [["Tableau de bord", "Avancement global des entretiens (chiffres et graphiques)."],
+                                              ["Cartographie", "Carte des ZDA, colorées selon leur avancement."]], [42, 128]))
+    add(("p", "**En haut à droite** : l'**interrupteur de thème** (clair ou sombre) et votre **avatar**, qui ouvre le menu utilisateur."))
+    add(("table", ["Menu utilisateur", "Rôle"], [["Mon profil", "Vos informations et le changement de mot de passe."],
+                                                 ["Manuel de l'observateur (PDF)", "Télécharge ce manuel."],
+                                                 ["Déconnexion", "Ferme votre session."]], [52, 118]))
+    B += _lecture("observateur")
+    add(("h1", "6. Mon profil"))
+    add(("p", "Ouvrez le menu utilisateur puis **Mon profil** : vous y trouvez votre identifiant et votre nom, et le formulaire **Changer mon mot de passe**."))
+    add(("etapes", ["Saisissez votre **mot de passe actuel**.", "Saisissez le **nouveau mot de passe** (8 caractères minimum), puis confirmez-le.",
+                    "Touchez le bouton de validation : le message « Mot de passe modifié » confirme le changement."]))
+    add(("h1", "7. Questions fréquentes"))
+    add(("table", ["Situation", "Que faire"], [
+        ["Je suis déconnecté sans prévenir", f"La session se ferme après {_minutes(idle_seconds)} d'inactivité. Reconnectez-vous."],
+        ["J'ai oublié mon mot de passe", "Demandez à l'administrateur de le réinitialiser, puis remplacez le mot de passe temporaire."],
+        ["Je ne trouve pas le menu Suivi, Note ou Comptes", "Votre compte est en lecture seule : seuls le tableau de bord et la cartographie sont proposés."],
+        ["Un chiffre me semble anormal", "Signalez-le à l'administrateur : il peut vérifier le suivi saisi."],
+    ], [62, 108]))
+    return B
+
+
 def contenu(role, idle_seconds=300, max_seconds=8 * 3600):
+    if role == "observateur":
+        return _observateur(idle_seconds, max_seconds)
     adm = role == "admin"
     B = []   # blocs
     add = B.append
@@ -51,6 +138,7 @@ def contenu(role, idle_seconds=300, max_seconds=8 * 3600):
             ["Administrateur", "Tout voir, tout gérer : tableau de bord global, carte, suivi, affectations des ZDA, comptes des superviseurs, "
                                "chauffeurs, notes de toute l'équipe, export Excel."],
             ["Superviseur", "Voir et saisir le suivi de ses ZDA, noter **ses** chauffeurs et **ses** enquêteurs. Il se connecte avec un compte créé par l'administrateur."],
+            ["Observateur", "Compte en **lecture seule**, créé par l'administrateur : il voit le tableau de bord (sans le statut des connexions) et la cartographie, et ne peut rien modifier."],
             ["Enquêteur, chauffeur", "N'ont pas de compte de connexion : ils apparaissent dans les listes et sont notés chaque mois par leur superviseur ou par l'administrateur."],
         ], [38, 132]))
     else:
@@ -92,7 +180,7 @@ def contenu(role, idle_seconds=300, max_seconds=8 * 3600):
                ["Suivi journalier", "Entretiens approuvés saisis jour par jour."]]
     if adm:
         onglets += [["Affectations", "Quelle ZDA est confiée à quel superviseur, quel jour (administrateur)."],
-                    ["Comptes", "Comptes de connexion des superviseurs (administrateur)."]]
+                    ["Comptes", "Comptes de connexion des superviseurs et des observateurs (administrateur)."]]
     onglets += [["Note", "Notation mensuelle de l'équipe, historique et PDF."]]
     add(("table", ["Menu", "À quoi il sert"], onglets, [42, 128]))
     add(("p", "**En haut à droite**, deux commandes :"))
@@ -100,42 +188,13 @@ def contenu(role, idle_seconds=300, max_seconds=8 * 3600):
                "votre **avatar** : ouvre le menu utilisateur."]
     add(("ul", entrees))
     menu = [["Mon profil", "Vos informations" + (" et le changement de mot de passe." if not adm else ".")],
-            ["Manuel d'utilisation (PDF)", "Télécharge ce manuel." + (" L'administrateur peut aussi télécharger le manuel du superviseur pour le leur transmettre." if adm else "")]]
+            ["Manuel d'utilisation (PDF)", "Télécharge ce manuel." + (" L'administrateur peut aussi télécharger les manuels du superviseur et de l'observateur pour les leur transmettre." if adm else "")]]
     if adm:
         menu.append(["Télécharger Excel", "Exporte les données de suivi dans un fichier Excel."])
     menu.append(["Déconnexion", "Ferme votre session."])
     add(("table", ["Menu utilisateur", "Rôle"], menu, [52, 118]))
 
-    # 4 ------------------------------------------------------------------------------------------------- Tableau de bord
-    add(("h1", "4. Tableau de bord"))
-    add(("p", "C'est la page d'accueil. En haut, les **filtres** : **Du** et **Au** (période), **Délégation**, et le bouton **Réinitialiser** pour tout remettre à zéro. "
-              "Tous les chiffres et graphiques se recalculent selon ces filtres."
-              + ("" if adm else " Vous ne voyez que les ZDA qui vous sont affectées.")))
-    add(("table", ["Indicateur", "Signification"], [
-        ["Taux d'avancement", "Entretiens réalisés par rapport aux entretiens prévus."],
-        ["Entretiens réalisés / prévus", "Entretiens approuvés saisis dans le suivi, et objectif de la zone."],
-        ["Reste à réaliser", "Entretiens prévus moins entretiens réalisés."],
-        ["ZDA touchées / affectées", "Nombre de ZDA où au moins un entretien est saisi, sur le nombre de ZDA affectées."],
-        ["Enquêteurs actifs", "Enquêteurs ayant au moins un entretien dans la période."],
-        ["Moyenne / jour", "Entretiens par jour de travail."],
-        ["Jours restants (estim.)", "Estimation du temps nécessaire au rythme actuel."],
-        ["Dernière saisie", "Date de la dernière saisie du suivi."],
-    ], [58, 112]))
-    if adm:
-        add(("ul", ["**Statut des connexions** : indique quels superviseurs sont en ligne, leur dernier accès et leur dernière connexion (heure de Tunis).",
-                    "**Enquêteurs par superviseur** : nombre d'enquêteurs rattachés à chaque superviseur."]))
-    add(("ul", ["**Graphiques** : entretiens par jour et cumul, prévu et réalisé par délégation, entretiens par enquêteur, statut des ZDA.",
-                "**Avancement par délégation** : tableau récapitulatif.",
-                "**Détail par ZDA** : tableau avec une zone de **Recherche** (n° de ZDA, secteur) et un filtre de **Statut** : "
-                "Terminée (objectif atteint), En cours, Non démarrée."]))
-
-    # 5 -------------------------------------------------------------------------------------------------------- Cartographie
-    add(("h1", "5. Cartographie"))
-    add(("p", "La carte affiche les ZDA et leur **avancement** : plus la couleur est avancée, plus la part d'entretiens approuvés est grande ; une ZDA terminée "
-              "(100 %) a un contour épaissi. Les étiquettes (numéro de ZDA, entretiens, pourcentage) apparaissent quand on **zoome**."))
-    add(("ul", ["Filtrez avec **Délégation** et **Recherche** (n° de ZDA, secteur).",
-                "Touchez ou cliquez une ZDA pour ouvrir sa fiche ; sur ordinateur, le survol la met en évidence.",
-                "Sous la carte, la liste **Avancement par ZDA** donne les entretiens approuvés sur le prévu."]))
+    B += _lecture(role)
 
     # 6 ----------------------------------------------------------------------------------------------------- Suivi journalier
     add(("h1", "6. Suivi journalier"))
@@ -165,6 +224,13 @@ def contenu(role, idle_seconds=300, max_seconds=8 * 3600):
                     "qui devra le remplacer à sa première connexion.",
                     "**Désactiver** un compte : le superviseur ne peut plus se connecter (une confirmation est demandée)."]))
         add(("attention", "Le mot de passe temporaire n'est plus consultable après fermeture de la fenêtre. S'il est perdu, réinitialisez-le simplement."))
+        add(("h2", "Comptes observateurs (lecture seule)"))
+        add(("p", "Un **observateur** consulte le **tableau de bord** (sans le statut des connexions) et la **cartographie** de l'ensemble du gouvernorat. "
+                  "Il ne peut rien saisir ni modifier : ni suivi, ni affectations, ni notes, ni comptes, ni export."))
+        add(("etapes", ["Dans le menu **Comptes**, rubrique **Observateurs**, tapez le **nom** de la personne puis touchez **+ Ajouter**.",
+                        "L'application crée l'identifiant (O01, O02…) et affiche un **mot de passe temporaire**, **une seule fois** : copiez-le et transmettez-le avec l'identifiant.",
+                        "L'observateur le remplace à sa première connexion. Pour un mot de passe perdu, touchez **Réinitialiser**.",
+                        "**Désactiver** bloque la connexion (le compte reste dans la liste) ; **Supprimer** retire l'observateur définitivement."]))
 
     # Note ------------------------------------------------------------------------------------------------------------- Note
     n = 9 if adm else 7

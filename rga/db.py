@@ -13,6 +13,7 @@ CI = Collation(locale="en", strength=2)   # comparaison insensible à la casse
 def ensure_indexes(db):
     db.users.create_index("code", unique=True)
     db.supervisors.create_index("code", unique=True)
+    db.observers.create_index("code", unique=True)   # comptes en lecture seule (O01, O02…) ; leurs mots de passe sont dans `users`, comme ceux des superviseurs
     db.suivi.create_index("ZDA")
     db.affectation.create_index("ZDA")
     db.affectation.create_index("Supervisor")

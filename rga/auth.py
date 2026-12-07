@@ -51,11 +51,12 @@ def fingerprint(pw_hash):
     return hmac.new(key, pw_hash.encode(), hashlib.sha256).hexdigest()[:16]
 
 
-def begin_session(role, name, sup=None, pw_hash=None, must_change=False):
+def begin_session(role, name, sup=None, pw_hash=None, must_change=False, uid=None):
+    """`sup` : code du superviseur (None pour les autres rôles). `uid` : code du compte (superviseur ou observateur) dans `users`."""
     now = clock.now()
     session.clear()
     session.permanent = True
-    session.update(ok=True, role=role, name=name, sup=sup, pv=fingerprint(pw_hash) if pw_hash else None,
+    session.update(ok=True, role=role, name=name, sup=sup, uid=uid or sup, pv=fingerprint(pw_hash) if pw_hash else None,
                    t0=now, last=now, mc=bool(must_change))
 
 
@@ -71,6 +72,8 @@ def session_payload():
     out = dict(ok=ok, role=session.get("role"), name=session.get("name"),
                idle_max=cfg.idle_seconds, idle_ttl=idle_left(), expired=bool(g.get("expired")),
                must_change=bool(ok and session.get("mc")))
+    if ok and session.get("role") == "observateur":
+        out["code"] = session.get("uid")
     if ok and session.get("role") == "admin":
         out["contact"] = {"name": cfg.owner_name, "phone": cfg.owner_phone}   # visible seulement une fois connecté
     return out
@@ -82,18 +85,26 @@ def unauthorized():
     return jsonify(error=msg, expired=expired), 401
 
 
+# Compte « observateur » : lecture seule. Liste fermée des seuls accès autorisés (tout le reste est refusé, quelle que soit la route).
+OBSERVER_OK = {("GET", "/api/data"), ("GET", "/api/carto"), ("GET", "/api/changes"), ("POST", "/api/ping"),
+               ("POST", "/api/profile/password"), ("GET", "/api/manual/observateur")}
+
+
 def _check(quiet):
     """None si la session est valide, sinon la réponse 401. `quiet` : ne pas rafraîchir le « dernier accès » du superviseur."""
     if not session.get("ok"):
         return unauthorized()
-    if session.get("role") == "superviseur":
-        u = get_user(session.get("sup"))
+    role = session.get("role")
+    if role in ("superviseur", "observateur"):
+        u = get_user(session.get("uid") or session.get("sup"))
         if not u or session.get("pv") != fingerprint(u["hash"]):
             session.clear()   # compte désactivé ou mot de passe changé/réinitialisé : session invalidée
             return unauthorized()
         if u.get("must_change") and request.path not in MUST_CHANGE_OK:   # contrôle côté serveur, pas seulement dans l'interface
             return jsonify(error="Vous devez d’abord remplacer votre mot de passe temporaire", must_change=True), 403
-        if not quiet:
+        if role == "observateur" and (request.method, request.path) not in OBSERVER_OK:
+            return jsonify(error="Compte en lecture seule : accès refusé"), 403
+        if role == "superviseur" and not quiet:
             touch(u)
     return None
 
