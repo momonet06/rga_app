@@ -309,6 +309,12 @@ dialog form{display:grid;gap:12px}
 .ngrp ul{list-style:none;margin:0;padding:0 2px}
 .nsub{padding:12px 0 2px;font-size:12px;font-weight:700;color:var(--mu);text-transform:uppercase;letter-spacing:.3px}
 
+/* Comptes observateurs : une ligne par personne, boutons à la ligne sur téléphone */
+.oul{list-style:none;margin:0;padding:0}
+.oul li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 0;border-bottom:1px solid var(--bd)}.oul li:last-child{border-bottom:0}
+.oin{flex:1 1 180px;min-width:0}.oin small{color:var(--mu)}
+.oact{display:flex;flex-wrap:wrap;gap:6px}
+
 /* Téléphone et tablette en portrait : la navigation devient une barre d'onglets fixée en bas de l'écran (accessible au pouce).
    Le haut de l'écran ne garde que le logo, le thème et le menu utilisateur. Les onglets se partagent la largeur à parts égales
    (3 pour un superviseur, 5 pour l'administrateur) : plus de défilement horizontal.
