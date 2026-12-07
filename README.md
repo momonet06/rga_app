@@ -17,18 +17,19 @@ rga/
   validation.py         validation des lignes suivi / affectation
   notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
   pdf.py                PDF des notes (ReportLab)
+  manual.py             manuels d'utilisation en PDF (administrateur, superviseur)
   site.py               rendu du gabarit HTML (URL publique, version des assets)
   errors.py             erreurs JSON (API) et vraie page 404
   templates/index.html  gabarit de la page d'accueil (SEO)
   rev.py                numéro de révision des données (temps réel)
-  routes/               auth_routes, data_routes, admin_routes, live_routes, notes_routes, carto_routes, site_routes
+  routes/               auth_routes, data_routes, admin_routes, live_routes, notes_routes, manual_routes, carto_routes, site_routes
 static/
   css/app.css
   js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, carto (carte), notes (menu Note), live (temps réel), main
   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
-tests/                  140 tests (python -m unittest discover -s tests -t .)
+tests/                  152 tests (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
 
@@ -178,13 +179,13 @@ Une note par personne et par mois, sur 20, enregistrée dans la collection `note
 | Rôle noté | Calcul de la note /20 |
 |---|---|
 | Superviseur, enquêteur | présence /3 + rentabilité /8 + qualité du travail /5 + 1 point par samedi travaillé (4 points maximum) |
-| Chauffeur | jours travaillés dans le mois ÷ 24 × **120**, plafonné à 120 (note sur 120) |
+| Chauffeur | jours travaillés dans le mois ÷ 24 × **120**, plafonné à 120 (note sur 120). Les jours travaillés ne peuvent pas dépasser le nombre de jours du mois noté (28 à 31, années bissextiles comprises) |
 
 | Catégorie | 0 | 1 | 2 | 3 | 4 |
 |---|---|---|---|---|---|
 | Note | 0 à 4 | 5 à 10 | 11 à 13 | 14 à 17 | 18 à 20 |
 
-Les catégories sont définies sur 20 : la note d'un chauffeur (sur 120) est classée d'après son équivalent sur 20, c'est-à-dire note × 20 ÷ 120 (par exemple 105 / 120 → 17,5 / 20 → catégorie 3).
+Les catégories ne concernent que les superviseurs et les enquêteurs : **les chauffeurs n'ont pas de catégorie** (ni dans l'application, ni dans le PDF, ni dans la base).
 
 Une note décimale reste dans la catégorie de sa partie entière (17,5 → catégorie 3 ; 4,5 → catégorie 0) : on n'arrondit jamais vers le haut.
 
@@ -192,6 +193,13 @@ Une note décimale reste dans la catégorie de sa partie entière (17,5 → cat�
 - **Chauffeurs** : collection `drivers` (`code` C01, C02…, `nom`, `code_s` = superviseur). Un chauffeur est rattaché à un superviseur ; un superviseur peut en avoir 0, 1 ou plusieurs. Ils n'ont pas de compte de connexion. **Seul l'administrateur** les ajoute (en choisissant le superviseur), les change de superviseur ou les supprime, dans « Gérer les chauffeurs » du menu « Note » ; supprimer un chauffeur supprime ses notes. Un chauffeur créé avant ce rattachement (sans `code_s`) n'est visible que de l'administrateur, qui doit lui choisir un superviseur.
 - **Auteurs** : chaque note enregistre `createdBy` / `createdAt` (premier enregistrement, jamais modifié) et `updatedBy` / `updatedAt` (dernier enregistrement). `createdBy` et `updatedBy` valent `{ code, nom, role }` de la personne connectée (`code` = `admin` pour l'administrateur) ; les dates sont en secondes depuis l'epoch.
 - **Historique** : collection `notes_history`, en ajout seul (aucune route ne la modifie ni ne la supprime). Une entrée par création, modification ou suppression, avec les valeurs `before` / `after`, l'auteur `changedBy` et la date `changedAt`. Supprimer un chauffeur supprime ses notes mais **conserve** leur historique (entrée « supprimée », motif « Chauffeur supprimé »). Enregistrer une note sans rien changer n'ajoute aucune entrée. Consultation : « Historique de cette note » dans la fenêtre de saisie et « Historique du mois » sous la liste (`GET /api/notes/history?mois=AAAA-MM&role=…&cle=…`) ; un superviseur ne voit que les personnes qu'il a le droit de noter.
-- **PDF** : bouton « Télécharger en PDF » (`GET /api/notes/pdf?mois=AAAA-MM`) : résumé par catégorie, puis un tableau par rôle, limité aux personnes que l'utilisateur a le droit de voir (les chauffeurs y figurent avec leur superviseur).
-- **API** : `GET/PUT/DELETE /api/notes`, `GET /api/notes/history`, `POST /api/drivers`, `PUT /api/drivers/<code>` (changer de superviseur), `DELETE /api/drivers/<code>`.
-- **Mobile et tablette (portrait)** : la navigation devient une barre d'onglets fixée en bas de l'écran ; en paysage et sur ordinateur, elle reste dans l'en-tête.
+- **Liste** : trois rubriques repliables (Superviseurs 👔, Chauffeurs 🚗, Enquêteurs 📋, en jaune foncé), triées par rôle puis par **code superviseur** (S01, S02…) ; chauffeurs et enquêteurs sont regroupés sous le superviseur dont ils dépendent. Pendant une recherche, les rubriques restent dépliées.
+- **PDF** : bouton « Télécharger en PDF » (`GET /api/notes/pdf?mois=AAAA-MM`) : résumé par catégorie, puis un tableau par rôle, limité aux personnes que l'utilisateur a le droit de voir (les chauffeurs y figurent avec leur superviseur, sans colonne « Catégorie »).
+- **API** : `GET/PUT/DELETE /api/notes`, `GET /api/notes/history`, `POST /api/drivers`, `PUT /api/drivers/<code>` (changer de superviseur), `DELETE /api/drivers/<code>`, `GET /api/manual/<admin|superviseur>`.
+- **Mobile et tablette (portrait)** : la navigation devient une barre d'onglets fixée en bas de l'écran ; en paysage et sur ordinateur, elle reste dans l'en-tête.
+
+## Manuels d'utilisation (PDF)
+
+Menu utilisateur (avatar) › sous « Mon profil » : **Manuel de l'administrateur (PDF)** (réservé à l'administrateur) et **Manuel du superviseur (PDF)**. L'administrateur peut télécharger les deux (il transmet celui du superviseur) ; un superviseur ne peut télécharger que le sien (`GET /api/manual/superviseur` ; l'autre répond 403).
+
+Le contenu est écrit dans `rga/manual.py` (fonction `contenu`) : le modifier suffit à mettre les manuels à jour, ils sont générés à chaque téléchargement. La durée d'inactivité de la session y est lue dans la configuration (`SESSION_IDLE_SECONDS`). Les polices PDF standard ne rendent que les caractères Latin : pas d'émojis ni de flèches dans les manuels (un test le vérifie).
