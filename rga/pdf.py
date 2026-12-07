@@ -38,17 +38,18 @@ def build(mois, equipe, auteur, maintenant):
     ss = getSampleStyleSheet()
     h1 = ParagraphStyle("h1", parent=ss["Title"], fontSize=17, leading=21, textColor=GREEN, alignment=0, spaceAfter=2)
     sub = ParagraphStyle("sub", parent=ss["Normal"], fontSize=9, leading=12, textColor=colors.HexColor("#5A675C"))
+    sub_centre = ParagraphStyle("sub_centre", parent=sub, alignment=TA_CENTER)
     h2 = ParagraphStyle("h2", parent=ss["Heading2"], fontSize=12, leading=15, textColor=GREEN, spaceBefore=12, spaceAfter=5)
     cell = ParagraphStyle("cell", parent=ss["Normal"], fontSize=9, leading=11)
     head = ParagraphStyle("head", parent=cell, textColor=colors.white, fontName="Helvetica-Bold", alignment=TA_CENTER, fontSize=8)
     mid = ParagraphStyle("mid", parent=cell, alignment=TA_CENTER)
 
     story = []
-    nom_auteur='Responsable Régional' if _t(auteur)=='Administrateur' else _t(auteur)
+    nom_auteur='Le Responsable Régional' if _t(auteur)=='Administrateur' else _t(auteur)
     logo = os.path.join(BASE, "static", "assets", "logo.png")
     titre = [Paragraph("RGA 2026/2027 – CRDA Nabeul", h1),
              Paragraph(f"<b>Notes mensuelles – {_t(N.month_label(mois))}</b>", ParagraphStyle("m", parent=sub, fontSize=12, leading=15, textColor=colors.black)),
-             Paragraph(f"Établi le {maintenant:%d/%m/%Y à %H:%M} par {nom_auteur}", sub)]
+             Paragraph(f"Établi le {maintenant:%d/%m/%Y à %H:%M} par: {nom_auteur}", sub)]
     try:
         entete = Table([[Image(logo, width=14 * mm, height=15 * mm), titre]], colWidths=[20 * mm, None])
         entete.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
@@ -102,7 +103,7 @@ def build(mois, equipe, auteur, maintenant):
     lg = [#Paragraph("<b>Catégories</b> : " + " · ".join(f"{c} = {lo} à {hi} pts" for c, lo, hi in N.CATEGORIES), sub),
           #Paragraph("Superviseurs et Enquêteurs : Présence /3 + Rentabilité /8 + Qualité /5 + 1 pt par samedi travaillé (4 max). "
           #          f"Chauffeurs : jours travaillés / {N.JOURS_REF} × {N.TOTAL_CHAUFFEUR}, plafonné à {N.TOTAL_CHAUFFEUR}.", sub)*/,
-         Paragraph("<b style='text-align:center;'>Signature</b>",sub)]
+         Paragraph("<b style='text-align:center;'>Signature</b>",sub_centre)]
     story += [Spacer(1, 10), KeepTogether(lg)]
 
     def pied(canvas, d):
