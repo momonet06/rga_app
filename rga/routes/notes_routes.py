@@ -44,6 +44,8 @@ def values(doc):
 
 def public(n):
     out = {k: n.get(k) for k in NOTE_FIELDS if k in n}
+    if n.get("role") == "chauffeur":   # les chauffeurs n'ont pas de catégorie (anciennes notes comprises)
+        out.pop("categorie", None)
     if "updatedBy" not in out and n.get("par"):   # notes enregistrées avant l'ajout de createdBy / updatedBy
         out["updatedBy"], out["updatedAt"] = {"nom": n["par"]}, n.get("maj")
     return out
@@ -66,7 +68,7 @@ def roles_allowed():
 
 
 def equipe():
-    """Personnes que l'utilisateur connecté a le droit de noter, triées par rôle puis par nom."""
+    """Personnes que l'utilisateur connecté a le droit de noter, triées par rôle puis par code superviseur."""
     adm = session.get("role") == "admin"
     sups = {s["code"]: s.get("nom", "") for s in db.supervisors.find()}
     out = []
@@ -87,7 +89,15 @@ def equipe():
             continue
         add("enqueteur", str(code), f'{i.get("code_s", "")}:{code}', i.get("nom"), sups.get(i.get("code_s"), "Sans superviseur"), i.get("code_s") or "")
     rang = {r: k for k, r in enumerate(N.ROLES)}
-    out.sort(key=lambda p: (rang[p["role"]], p["groupe"].lower(), p["nom"].lower()))
+
+    def naturel(s):   # E2 avant E10
+        return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", str(s))]
+
+    def clef(p):   # par rôle, puis par code superviseur (les personnes sans superviseur à la fin), puis par code
+        s = p["code"] if p["role"] == "superviseur" else p["sup"]
+        return (rang[p["role"]], s == "", naturel(s), naturel(p["code"]), p["nom"].lower())
+
+    out.sort(key=clef)
     return out
 
 
@@ -122,7 +132,7 @@ def notes_list():
     mois = month_arg(request.args)
     return jsonify(mois=mois, role=session.get("role"), peut=list(roles_allowed()), maintenant=N.month_now(clock.now()),
                    categories=[{"cat": c, "de": lo, "a": hi} for c, lo, hi in N.CATEGORIES], equipe=with_notes(mois),
-                   bareme=N.BAREME, samedis_max=N.SAMEDIS_MAX, jours_ref=N.JOURS_REF, jours_max=N.JOURS_MAX, total=N.TOTAL, total_chauffeur=N.TOTAL_CHAUFFEUR)
+                   bareme=N.BAREME, samedis_max=N.SAMEDIS_MAX, jours_ref=N.JOURS_REF, jours_max=N.days_in_month(mois), total=N.TOTAL, total_chauffeur=N.TOTAL_CHAUFFEUR)
 
 
 @bp.put("/api/notes")
@@ -133,7 +143,7 @@ def note_save():
     N.check_not_future(mois, N.month_now(clock.now()))
     role, cle = str(d.get("role", "")), str(d.get("cle", ""))
     p = person(role, cle)
-    vals = N.clean_note(role, d)
+    vals = N.clean_note(role, d, mois)
     key = {"mois": mois, "role": role, "cle": cle}
     old = db.notes.find_one(key)
     if old and values(old) == values(vals):   # rien n'a changé : ni écriture, ni nouvelle entrée d'historique
