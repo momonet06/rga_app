@@ -100,8 +100,7 @@ def build(mois, equipe, auteur, maintenant):
 
     lg = [Paragraph("<b>Catégories</b> : " + " · ".join(f"{c} = {lo} à {hi} pts" for c, lo, hi in N.CATEGORIES), sub),
           Paragraph("Superviseurs et Enquêteurs : Présence /3 + Rentabilité /8 + Qualité /5 + 1 pt par samedi travaillé (4 max). "
-                    f"Chauffeurs : jours travaillés / {N.JOURS_REF} × {N.TOTAL_CHAUFFEUR}, plafonné à {N.TOTAL_CHAUFFEUR}.", sub),
-         Paragraph("<b style='text-align=center;'>Signature</b>",sub)]
+                    f"Chauffeurs : jours travaillés / {N.JOURS_REF} × {N.TOTAL_CHAUFFEUR}, plafonné à {N.TOTAL_CHAUFFEUR}.", sub)]
     story += [Spacer(1, 10), KeepTogether(lg)]
 
     def pied(canvas, d):
