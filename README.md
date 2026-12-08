@@ -151,6 +151,8 @@ Toutes les dates et heures affichées (dernier accès, dernière connexion, date
 Les écrans se mettent à jour sans recharger la page, avec un délai de 5 s au plus.
 
 - **Serveur** : un compteur de révision (collection `meta`, document `rev`) est incrémenté à chaque ajout, modification ou suppression de `suivi` / `affectation`.
+  Il est gardé en mémoire 3 s (`rev.TTL`) pour que les sondages ne relisent pas MongoDB à chaque fois ; chaque écriture du processus l'invalide aussitôt.
+  Une écriture venue d'un autre processus est donc vue avec 3 s de retard au plus.
   `GET /api/changes` renvoie ce numéro (et, pour l'administrateur, l'état des connexions). `GET /api/data` renvoie aussi la révision correspondant aux données.
 - **Navigateur** (`static/js/live.js`) : toutes les 5 s, `/api/changes` est interrogé ; si la révision a changé, les données sont rechargées et l'écran redessiné
   en conservant le filtre de délégation, la recherche des tableaux (et leur focus) et la position de défilement. Aucune requête quand l'onglet est caché ;
