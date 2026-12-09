@@ -64,7 +64,7 @@ Par défaut (sans `DEV=1`), l'application se comporte comme en production : elle
 - Démarrage : `gunicorn app:app --workers 1 --threads 4 --timeout 60 --access-logfile -`
   (un seul worker : le limiteur de tentatives de connexion est en mémoire)
 - Health check : `/healthz`
-- `runtime.txt` n'est pas lu par Render : la version de Python est fixée par `.python-version` et la variable `PYTHON_VERSION` (voir `render.yaml`).
+- `runtime.txt` n'est pas lu par Render : la version de Python est fixée par la variable `PYTHON_VERSION` (voir `render.yaml`, ou le tableau de bord pour un service créé à la main).
 
 ## Expiration de session (5 minutes)
 
