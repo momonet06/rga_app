@@ -58,7 +58,10 @@ class Collection:
         for k, v in (flt or {}).items():
             dv = doc.get(k)
             if isinstance(v, dict) and "$in" in v:
-                if dv not in v["$in"]:
+                pool = v["$in"]
+                if ci and isinstance(dv, str):   # collation insensible à la casse
+                    pool, dv = [p.lower() if isinstance(p, str) else p for p in pool], dv.lower()
+                if dv not in pool:
                     return False
             elif isinstance(v, dict) and "$ne" in v:
                 if dv == v["$ne"]:
@@ -80,8 +83,8 @@ class Collection:
         r = self._find(flt, ci=collation is not None)
         return dict(r[0]) if r else None
 
-    def find(self, flt=None, projection=None):
-        return Cursor([dict(d) for d in self._find(flt)])
+    def find(self, flt=None, projection=None, collation=None):
+        return Cursor([dict(d) for d in self._find(flt, ci=collation is not None)])
 
     def insert_one(self, doc):
         doc.setdefault("_id", ObjectId())   # comme pymongo : l'_id est ajouté au document fourni

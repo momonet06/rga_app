@@ -13,7 +13,7 @@ from ..auth import auth, mine
 from ..ctx import db
 from ..exc import ValidationError
 from ..http import body
-from ..validation import DUP_MSG, SHEETS, check_suivi, check_unique_suivi, clean, to_doc
+from ..validation import DUP_MSG, SHEETS, check_suivi, check_unique_suivi, clean, to_doc, validate_suivi_lines
 
 MAX_MULTI = 50   # enquêteurs maximum par saisie groupée
 MAX_ZDA = 200    # ZDA maximum par affectation groupée
@@ -105,27 +105,14 @@ def add_multi():
     """Saisie groupée : une date + une ZDA, puis le nombre d'entretiens de plusieurs enquêteurs.
 
     Tout ou rien : chaque ligne est entièrement validée (mêmes règles qu'une saisie simple) avant la moindre écriture.
+    La validation lit la base un nombre fixe de fois (voir `validate_suivi_lines`), quel que soit le nombre de lignes.
     """
     d = body()
     lignes = d.get("lignes")
     if not isinstance(lignes, list) or not 1 <= len(lignes) <= MAX_MULTI:
         raise ValidationError(f"Saisissez entre 1 et {MAX_MULTI} enquêteurs")
     guard("suivi")
-    docs, vus = [], set()
-    for k, l in enumerate(lignes, 1):
-        if not isinstance(l, dict):
-            raise ValidationError(f"Ligne {k} : champs invalides ou manquants")
-        try:
-            vals = clean("suivi", {"date_jour": d.get("date_jour"), "Delegation": d.get("Delegation"), "ZDA": d.get("ZDA"),
-                                   "Interviewer": l.get("Interviewer"), "nbre_Entretien": l.get("nbre_Entretien")})
-            check_suivi(vals, mine())
-            check_unique_suivi(vals)   # une seule saisie par enquêteur, date et ZDA
-        except ValidationError as e:
-            raise ValidationError(f"Ligne {k} : {e}")
-        if vals[3].lower() in vus:
-            raise ValidationError(f"Ligne {k} : enquêteur en double ({vals[3]})")
-        vus.add(vals[3].lower())
-        docs.append(to_doc("suivi", vals))
+    docs = [to_doc("suivi", v) for v in validate_suivi_lines(d, lignes, mine())]
     try:
         db.suivi.insert_many(docs)
     except BulkWriteError as e:

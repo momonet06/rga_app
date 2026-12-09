@@ -90,7 +90,8 @@ date de moins de `SESSION_IDLE_SECONDS`. Endpoint : `GET /api/presence` (admin).
 (enquêteur + nombre d'entretiens). Le bouton « + Ajouter un enquêteur » ajoute une ligne (un enquêteur ne peut être choisi qu'une fois), « ✕ » la retire, et le total
 est affiché. Un enregistrement est créé par enquêteur. Côté serveur : `POST /api/suivi/multi` (`{date_jour, Delegation, ZDA, lignes:[{Interviewer, nbre_Entretien}]}`,
 50 lignes maximum), mêmes règles qu'une saisie simple, **tout ou rien** (rien n'est écrit si une seule ligne est invalide). La modification d'une ligne existante reste
-un formulaire simple.
+un formulaire simple. La validation (`validate_suivi_lines` dans `rga/validation.py`) lit la base **5 fois en tout**, quel que soit le nombre de lignes (délégation, affectation, superviseurs,
+enquêteurs autorisés, saisies déjà enregistrées) ; la première erreur dans l'ordre des lignes est celle qui est renvoyée. L'index unique reste le filet de sécurité contre une saisie simultanée.
 
 ## Rapport détaillé d'avancement (administrateur)
 

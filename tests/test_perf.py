@@ -3,6 +3,7 @@
 Réutilise les outils de test_app.py (Base, seed, ENV) sans modifier ce fichier.
 Lancer :  python -m unittest discover -s tests -t .
 """
+import datetime as dt
 from unittest import mock
 
 from rga import create_app, rev
@@ -84,3 +85,79 @@ class RevisionCacheTests(Base):
             rev.bump()
             self.assertEqual(rev.current(), 1)
         self.assertEqual(self.changes(), 0)   # la première application n'a rien vu
+
+
+class MultiEntryBatchTests(Base):
+    """`POST /api/suivi/multi` : nombre de lectures indépendant du nombre de lignes, mêmes erreurs qu'avant."""
+
+    def setUp(self):
+        super().setUp()
+        for i in range(3, 33):   # Enq3 … Enq32, tous rattachés au superviseur S01
+            self.db.interviewers.insert_one({"code_s": "S01", "code": f"E{i}", "nom": f"Enq{i}"})
+        self.sup = self.app.test_client()
+        self.login(self.sup, login="S01", pw="passe-ali-123")
+
+    def post(self, lignes, jour="2026-11-02", zda=101, deleg="Nabeul"):
+        return self.sup.post("/api/suivi/multi", json={"date_jour": jour, "Delegation": deleg, "ZDA": zda, "lignes": lignes})
+
+    @staticmethod
+    def lines(*noms):
+        return [{"Interviewer": n, "nbre_Entretien": 1} for n in noms]
+
+    def error(self, r):
+        self.assertEqual(r.status_code, 400)
+        return r.get_json()["error"]
+
+    def reads(self, lignes, jour):
+        calls = []
+        cls = type(self.db.suivi)
+        with spy(cls, "count_documents", calls), spy(cls, "find", calls), spy(cls, "find_one", calls), spy(cls, "distinct", calls):
+            r = self.post(lignes, jour=jour)
+        self.assertEqual(r.status_code, 200, r.get_json())
+        return len(calls)
+
+    def test_number_of_reads_does_not_depend_on_the_number_of_lines(self):
+        petit = self.reads(self.lines("Enq1", "Enq3"), "2026-11-02")
+        grand = self.reads(self.lines("Enq1", *[f"Enq{i}" for i in range(3, 33)]), "2026-11-03")
+        self.assertEqual(petit, grand)
+        self.assertLessEqual(grand, 12)   # contre plus de 150 lectures avec une validation ligne par ligne
+        self.assertEqual(self.db.suivi.count_documents({}), 2 + 31)
+
+    def test_first_error_in_line_order_wins(self):
+        self.assertEqual(self.post(self.lines("Enq3")).status_code, 200)
+        # ligne 1 = saisie déjà existante, ligne 2 = valeur invalide : c'est la ligne 1 qui est signalée
+        e = self.error(self.post([{"Interviewer": "Enq3", "nbre_Entretien": 1}, {"Interviewer": "Enq1", "nbre_Entretien": -1}]))
+        self.assertTrue(e.startswith("Ligne 1 :") and "existe déjà" in e, e)
+        # ligne 2 = valeur invalide, ligne 3 = saisie déjà existante : c'est la ligne 2
+        e = self.error(self.post([{"Interviewer": "Enq1", "nbre_Entretien": 1}, {"Interviewer": "Enq4", "nbre_Entretien": -1},
+                                  {"Interviewer": "Enq3", "nbre_Entretien": 1}]))
+        self.assertTrue(e.startswith("Ligne 2 :"), e)
+        self.assertEqual(self.db.suivi.count_documents({}), 1)
+
+    def test_existing_entry_is_found_whatever_the_case(self):
+        """L'unicité (date, ZDA, enquêteur) ignore la casse, comme l'index unique : une saisie enregistrée en « enq3 » bloque « Enq3 »."""
+        self.db.suivi.insert_one({"date_jour": dt.datetime(2026, 11, 2), "Delegation": "Nabeul", "ZDA": 101,
+                                  "Interviewer": "enq3", "nbre_Entretien": 1})
+        e = self.error(self.post(self.lines("Enq1", "Enq3")))
+        self.assertTrue(e.startswith("Ligne 2 :") and "existe déjà" in e, e)
+        self.assertEqual(self.db.suivi.count_documents({}), 1)
+
+    def test_in_batch_duplicate_and_foreign_interviewer(self):
+        self.assertTrue(self.error(self.post(self.lines("Enq1", "Enq3", "Enq3"))).startswith("Ligne 3 : enquêteur en double"))
+        self.assertTrue(self.error(self.post(self.lines("Enq1", "Enq2"))).startswith("Ligne 2 :"))   # Enq2 = autre superviseur
+        self.assertTrue(self.error(self.post(self.lines("Enq1", "enq3"))).startswith("Ligne 2 :"))   # le nom doit être exact (comme avant)
+
+    def test_unknown_delegation_unassigned_zda_and_malformed_line(self):
+        self.assertEqual(self.error(self.post(self.lines("Enq1"), deleg="Inconnue")), "Ligne 1 : Délégation inconnue")
+        e = self.error(self.post(self.lines("Enq1", "Enq3"), zda=102))
+        self.assertEqual(e, "Ligne 1 : Cette ZDA ne figure pas dans la liste de vos affectations")
+        self.assertEqual(self.error(self.post([{"Interviewer": "Enq1", "nbre_Entretien": 1}, "x"])), "Ligne 2 : champs invalides ou manquants")
+        self.assertEqual(self.db.suivi.count_documents({}), 0)
+
+    def test_administrator_is_not_limited_to_one_supervisor(self):
+        adm = self.app.test_client()
+        self.login(adm)
+        r = adm.post("/api/suivi/multi", json={"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": 102, "lignes": self.lines("Enq2")})
+        self.assertEqual(r.status_code, 200)
+        r = adm.post("/api/suivi/multi", json={"date_jour": "2026-11-03", "Delegation": "Nabeul", "ZDA": 102, "lignes": self.lines("Enq1")})
+        self.assertEqual(r.status_code, 400)   # Enq1 n'appartient pas au superviseur affecté à la ZDA 102
