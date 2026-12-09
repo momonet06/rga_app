@@ -4,10 +4,13 @@ Réutilise les outils de test_app.py (Base, seed, ENV) sans modifier ce fichier.
 Lancer :  python -m unittest discover -s tests -t .
 """
 import datetime as dt
+import json
+import time
 from unittest import mock
 
 from rga import create_app, rev
-from tests.test_app import Base
+from rga.routes import carto_routes
+from tests.test_app import FEAT, Base
 
 ROW = {"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": 101, "Interviewer": "Enq1", "nbre_Entretien": 3}
 
@@ -161,3 +164,72 @@ class MultiEntryBatchTests(Base):
         self.assertEqual(r.status_code, 200)
         r = adm.post("/api/suivi/multi", json={"date_jour": "2026-11-03", "Delegation": "Nabeul", "ZDA": 102, "lignes": self.lines("Enq1")})
         self.assertEqual(r.status_code, 400)   # Enq1 n'appartient pas au superviseur affecté à la ZDA 102
+
+
+class CartoCacheTests(Base):
+    """`/api/carto` : géométries gardées en mémoire par périmètre, sans jamais mélanger les périmètres."""
+
+    def setUp(self):
+        super().setUp()
+        for code in (101, 102):
+            self.db.zda.update_one({"code": code}, {"$set": {"geographie": FEAT}})
+        self.cache = self.app.extensions["rga.carto_cache"]
+        self.login()   # administrateur (self.c)
+
+    def client(self, login, pw):
+        c = self.app.test_client()
+        self.login(c, login=login, pw=pw)
+        return c
+
+    def codes(self, c=None):
+        r = (c or self.c).get("/api/carto")
+        self.assertEqual(r.status_code, 200)
+        return sorted(f["properties"]["code"] for f in r.get_json()["features"])
+
+    def test_second_request_does_not_rebuild_the_geometries(self):
+        with mock.patch.object(carto_routes, "geometry_of", wraps=carto_routes.geometry_of) as g:
+            self.assertEqual(self.codes(), [101, 102])
+            n = g.call_count
+            self.assertGreater(n, 0)
+            for _ in range(3):
+                self.assertEqual(self.codes(), [101, 102])
+            self.assertEqual(g.call_count, n)
+
+    def test_manual_change_appears_after_the_ttl(self):
+        self.assertEqual(self.codes(), [101, 102])
+        self.db.zda.update_one({"code": 102}, {"$set": {"geographie": None}})   # modification à la main dans MongoDB
+        self.assertEqual(self.codes(), [101, 102])                              # pas encore visible : dans le TTL
+        with mock.patch("time.monotonic", return_value=time.monotonic() + carto_routes.CARTO_TTL + 1):
+            self.assertEqual(self.codes(), [101])
+        self.assertEqual(self.cache.ttl, carto_routes.CARTO_TTL)
+
+    def test_scopes_never_leak_into_each_other(self):
+        self.assertEqual(self.codes(), [101, 102])   # l'administrateur remplit le cache en premier
+        ali = self.client("S01", "passe-ali-123")
+        sami = self.client("S02", "passe-sami-123")
+        self.assertEqual(self.codes(ali), [101])
+        self.assertEqual(self.codes(sami), [102])
+        self.assertEqual(self.codes(ali), [101])
+        self.assertEqual(self.codes(), [101, 102])
+
+    def test_supervisor_sees_a_new_affectation_immediately(self):
+        ali = self.client("S01", "passe-ali-123")
+        self.assertEqual(self.codes(ali), [101])
+        self.db.affectation.insert_one({"Jour": dt.datetime(2026, 11, 1), "Delegation": "Nabeul", "Secteur": "Secteur 1",
+                                        "ZDA": 102, "Supervisor": "Ali"})
+        self.assertEqual(self.codes(ali), [101, 102])   # la clé du cache est le jeu de ZDA : pas d'attente du TTL
+
+    def test_requires_login_even_when_cached(self):
+        self.assertEqual(self.codes(), [101, 102])
+        self.assertEqual(self.app.test_client().get("/api/carto").status_code, 401)
+
+    def test_response_is_valid_json_with_a_stable_etag_and_stays_uncacheable(self):
+        r1, r2 = self.c.get("/api/carto"), self.c.get("/api/carto")
+        self.assertEqual(r1.mimetype, "application/json")
+        self.assertEqual(json.loads(r1.get_data())["type"], "FeatureCollection")
+        self.assertEqual(r1.headers["ETag"], r2.headers["ETag"])
+        self.assertEqual(r1.get_data(), r2.get_data())
+        self.assertEqual(r1.headers["Cache-Control"], "no-store")   # données de session : jamais stockées par le navigateur
+        self.db.zda.update_one({"code": 102}, {"$set": {"geographie": None}})   # le contenu change : l'ETag aussi
+        self.cache.clear()
+        self.assertNotEqual(self.c.get("/api/carto").headers["ETag"], r1.headers["ETag"])

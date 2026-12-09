@@ -793,6 +793,7 @@ class CartoTests(Base):
 
     def geo(self, code, value):
         self.db.zda.update_one({"code": code}, {"$set": {"geographie": value}})
+        self.app.extensions["rga.carto_cache"].clear()   # modification faite à la main : le cache ne la voit qu'à l'expiration du TTL
 
     def codes(self, c=None):
         r = (c or self.c).get("/api/carto")

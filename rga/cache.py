@@ -27,3 +27,7 @@ class PayloadCache:
             self._d[key] = (time.monotonic(), value)
             while len(self._d) > self.max_items:   # borne la mémoire : retire le plus ancien
                 self._d.pop(min(self._d, key=lambda k: self._d[k][0]))
+
+    def clear(self):
+        with self._mutex:
+            self._d.clear()

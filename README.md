@@ -173,6 +173,8 @@ Menu « Cartographie » : chaque ZDA est dessinée sur la carte, colorée selon 
   ou le même objet stocké en texte JSON sont aussi acceptés ; un contenu inutilisable est ignoré (la ZDA est comptée « sans géographie »).
 - **Serveur** : `GET /api/carto` ne renvoie que les géométries (`properties.code` = code ZDA), avec le même périmètre que `/api/data` : un superviseur ne reçoit que les ZDA qui lui sont affectées.
   Le champ `geographie` n'est pas ajouté à `/api/data`, pour ne pas alourdir le sondage temps réel.
+  La réponse (JSON déjà sérialisé, avec un ETag) est gardée en mémoire 10 min (`CARTO_TTL`) par **jeu de ZDA visibles** : une affectation modifiée change la clé, donc un superviseur ne voit jamais la carte d'un autre.
+  Une géométrie modifiée **à la main** dans MongoDB apparaît au plus tard après 10 min (ou au redémarrage). Le cache est propre à chaque processus gunicorn.
 - **Chiffres** : calculés dans le navigateur depuis `/api/data` (donc en temps réel, sans repositionner la carte). Approuvés = somme de `nbre_Entretien` pour la ZDA ; avancement = approuvés / prévu (`expl`), plafonné à 100 %,
   comme le tableau de bord.
 - **Leaflet 1.9.4** est hébergé dans `static/assets/leaflet/` (la CSP n'autorise que `'self'` pour les scripts). Le fond OpenStreetMap est la seule ressource externe : `img-src` autorise

@@ -5,6 +5,7 @@ from flask import Flask
 from werkzeug.security import generate_password_hash
 
 from .cache import PayloadCache
+from .routes.carto_routes import CARTO_TTL
 from .config import BASE, Settings
 from .db import init_db
 from .errors import register_errors
@@ -22,6 +23,7 @@ def create_app(env=None, dotenv=True):
     app.extensions["rga.settings"] = s
     app.extensions["rga.throttle"] = Throttle()
     app.extensions["rga.data_cache"] = PayloadCache()
+    app.extensions["rga.carto_cache"] = PayloadCache(ttl=CARTO_TTL, max_items=64)   # géométries : changent rarement, un élément par périmètre
     app.extensions["rga.admin_hash"] = generate_password_hash(s.password or "changeme")
     app.extensions["rga.shell"] = build_shell(s.public_url, s.idle_seconds)
     if s.production:
