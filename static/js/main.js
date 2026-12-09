@@ -70,6 +70,11 @@ mn.querySelectorAll("[data-manual]").forEach(b=>b.onclick=async()=>{const r=b.da
 ["f1","f2","fd"].forEach(i=>$("#"+i).oninput=render);
 $("#zq").oninput=debounce(tzdaRender,200);$("#zs").oninput=tzdaRender;   // recherche/statut : seul le tableau est recalculé
 $("#fr").onclick=()=>{["f1","f2","fd"].forEach(i=>$("#"+i).value="");render()};
+/* Rapport détaillé (administrateur) : PDF généré par le serveur, qui refuse tout autre rôle (403). Les dates « Du » / « Au » du tableau de bord, si elles sont renseignées, limitent la période. */
+$("#frep").onclick=async e=>{const b=e.currentTarget;if(ROLE!="admin"||b.disabled)return;b.disabled=true;b.setAttribute("aria-busy","true");$("#err").textContent="";
+ const q=new URLSearchParams();if($("#f1").value)q.set("du",$("#f1").value);if($("#f2").value)q.set("au",$("#f2").value);
+ try{await pdfGet("/api/report/pdf"+(q.toString()?"?"+q:""),"rapport_avancement_"+today()+".pdf")}catch(x){$("#err").textContent=x.message}
+ finally{b.disabled=false;b.removeAttribute("aria-busy")}};
 
 /* Interrupteur de thème : l'état affiché suit toujours le thème réel (choix, réglage du système ou autre onglet) ; les graphiques reprennent les nouvelles couleurs. */
 const tsw=$("#tsw"),syncTheme=()=>{const dk=Theme.get()==="dark";tsw.setAttribute("aria-checked",dk);tsw.title=dk?"Passer au thème clair":"Passer au thème sombre"};

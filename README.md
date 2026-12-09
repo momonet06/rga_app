@@ -17,19 +17,20 @@ rga/
   validation.py         validation des lignes suivi / affectation
   notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
   pdf.py                PDF des notes (ReportLab)
+  report.py             rapport PDF d'avancement par délégation (calculs jour/semaine/mois + graphiques ReportLab)
   manual.py             manuels d'utilisation en PDF (administrateur, superviseur, observateur)
   site.py               rendu du gabarit HTML (URL publique, version des assets)
   errors.py             erreurs JSON (API) et vraie page 404
   templates/index.html  gabarit de la page d'accueil (SEO)
   rev.py                numéro de révision des données (temps réel)
-  routes/               auth_routes, data_routes, admin_routes, live_routes, notes_routes, manual_routes, carto_routes, site_routes
+  routes/               auth_routes, data_routes, admin_routes, live_routes, notes_routes, manual_routes, carto_routes, report_routes, site_routes
 static/
   css/app.css
   js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, carto (carte), notes (menu Note), live (temps réel), main
   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
-tests/                  171 tests (python -m unittest discover -s tests -t .)
+tests/                  184 tests (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
 
@@ -90,6 +91,20 @@ date de moins de `SESSION_IDLE_SECONDS`. Endpoint : `GET /api/presence` (admin).
 est affiché. Un enregistrement est créé par enquêteur. Côté serveur : `POST /api/suivi/multi` (`{date_jour, Delegation, ZDA, lignes:[{Interviewer, nbre_Entretien}]}`,
 50 lignes maximum), mêmes règles qu'une saisie simple, **tout ou rien** (rien n'est écrit si une seule ligne est invalide). La modification d'une ligne existante reste
 un formulaire simple.
+
+## Rapport détaillé d'avancement (administrateur)
+
+Bouton **« 📊 Rapport détaillé (PDF) »** dans la barre de filtres du tableau de bord, **visible et utilisable par l'administrateur seul** : `GET /api/report/pdf` répond 403 aux superviseurs et aux observateurs (contrôle côté serveur, décorateur `@admin`), 401 sans session.
+
+Le PDF (A4 paysage, `rga/report.py`, graphiques dessinés avec `reportlab.graphics`, aucune dépendance en plus) contient :
+
+1. **Synthèse par délégation** : prévu, réalisé, avancement, jours de saisie, moyenne par jour, dernière saisie, et deux histogrammes (prévu/réalisé, avancement %) ;
+2. **Évolution quotidienne** : courbe des 30 derniers jours (avec moyenne mobile sur 7 jours) et tableau délégation × 14 derniers jours ;
+3. **Évolution hebdomadaire** : histogramme des 12 dernières semaines (semaines ISO, lundi au dimanche) et tableau délégation × semaine ;
+4. **Évolution mensuelle** : histogramme des 12 derniers mois et tableau délégation × mois ;
+5. **Détail par délégation** : courbe par jour, histogrammes par semaine et par mois, pour chaque délégation.
+
+Les tableaux ont des cases colorées selon le volume. Les définitions sont celles du tableau de bord (réalisé = somme de `nbre_Entretien`, prévu = somme de `expl` des ZDA, avancement plafonné à 100 %). Les dates « Du » / « Au » du tableau de bord, si elles sont renseignées, limitent la période du rapport (`?du=AAAA-MM-JJ&au=AAAA-MM-JJ`, 10 ans maximum, 400 si invalide) ; le prévu n'est pas filtré, comme sur le tableau de bord. Les jours sans saisie comptent pour 0. Une saisie dont la délégation n'est plus au référentiel apparaît quand même, en fin de liste.
 
 ## SEO – à faire après le déploiement
 
