@@ -1,0 +1,1845 @@
+From 36ef9f72395375b1771c476584c5dc48973383ae Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 19:16:06 +0000
+Subject: [PATCH 1/4] =?UTF-8?q?R=C3=A9vision=20des=20donn=C3=A9es=20lue=20?=
+ =?UTF-8?q?en=20m=C3=A9moire=20(TTL=203=20s),=20invalid=C3=A9e=20=C3=A0=20?=
+ =?UTF-8?q?chaque=20=C3=A9criture?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Chaque onglet ouvert interrogeait MongoDB toutes les 5 s (/api/changes) pour lire meta.rev.
+La valeur est désormais mémorisée 3 s par application ; bump() l'invalide aussitôt et une
+lecture concurrente d'une écriture n'est jamais mémorisée (compteur de génération).
+---
+ README.md          |  2 ++
+ rga/rev.py         | 43 +++++++++++++++++++++--
+ tests/test_perf.py | 86 ++++++++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 129 insertions(+), 2 deletions(-)
+ create mode 100644 tests/test_perf.py
+
+diff --git a/README.md b/README.md
+index 74654b8..a8f93da 100644
+--- a/README.md
++++ b/README.md
+@@ -151,6 +151,8 @@ Toutes les dates et heures affichées (dernier accès, dernière connexion, date
+ Les écrans se mettent à jour sans recharger la page, avec un délai de 5 s au plus.
+ 
+ - **Serveur** : un compteur de révision (collection `meta`, document `rev`) est incrémenté à chaque ajout, modification ou suppression de `suivi` / `affectation`.
++  Il est gardé en mémoire 3 s (`rev.TTL`) pour que les sondages ne relisent pas MongoDB à chaque fois ; chaque écriture du processus l'invalide aussitôt.
++  Une écriture venue d'un autre processus est donc vue avec 3 s de retard au plus.
+   `GET /api/changes` renvoie ce numéro (et, pour l'administrateur, l'état des connexions). `GET /api/data` renvoie aussi la révision correspondant aux données.
+ - **Navigateur** (`static/js/live.js`) : toutes les 5 s, `/api/changes` est interrogé ; si la révision a changé, les données sont rechargées et l'écran redessiné
+   en conservant le filtre de délégation, la recherche des tableaux (et leur focus) et la position de défilement. Aucune requête quand l'onglet est caché ;
+diff --git a/rga/rev.py b/rga/rev.py
+index a80a479..3f35f1c 100644
+--- a/rga/rev.py
++++ b/rga/rev.py
+@@ -3,14 +3,53 @@
+ Incrémenté à chaque écriture (ajout, modification, suppression). Le navigateur l'interroge toutes les quelques secondes
+ (`/api/changes`) : s'il a changé, il recharge les données. Stocké dans MongoDB (collection `meta`) : valable même avec
+ plusieurs processus ou après un redémarrage.
++
++Lecture en mémoire : sans cela, chaque onglet ouvert coûterait une requête MongoDB toutes les 5 s rien que pour apprendre
++que rien n'a changé. La valeur lue est donc gardée `TTL` secondes dans le processus ; `bump()` l'invalide aussitôt, si bien
++qu'une écriture faite par ce processus est vue immédiatement (y compris par l'auteur de l'écriture). Une écriture faite par
++un autre processus ou à la main dans MongoDB est vue au plus tard après `TTL` secondes.
+ """
++import threading
++import time
++
++from flask import current_app
++
+ from .ctx import db
+ 
++TTL = 3.0   # secondes : retard maximal pour une écriture venue d'un autre processus
++_KEY = "rga.rev"
++
++
++class _State:
++    def __init__(self):
++        self.lock = threading.Lock()
++        self.n = None    # dernière valeur lue (None : à relire)
++        self.at = 0.0    # instant de cette lecture (time.monotonic)
++        self.gen = 0     # incrémenté par bump() : une lecture lancée avant une écriture ne doit pas écraser l'invalidation
++
++
++def _state():
++    ext = current_app.extensions   # un état par application (et non par module) : les tests créent plusieurs applications
++    return ext.get(_KEY) or ext.setdefault(_KEY, _State())
++
+ 
+ def current():
+-    d = db.meta.find_one({"_id": "rev"})
+-    return int(d["n"]) if d else 0
++    st = _state()
++    with st.lock:
++        if st.n is not None and time.monotonic() - st.at < TTL:
++            return st.n
++        gen = st.gen
++    d = db.meta.find_one({"_id": "rev"})   # hors verrou : un accès MongoDB lent ne bloque pas les autres threads
++    n = int(d["n"]) if d else 0
++    with st.lock:
++        if st.gen == gen:   # aucune écriture pendant la lecture : on peut mémoriser
++            st.n, st.at = n, time.monotonic()
++    return n
+ 
+ 
+ def bump():
+     db.meta.update_one({"_id": "rev"}, {"$inc": {"n": 1}}, upsert=True)
++    st = _state()
++    with st.lock:
++        st.gen += 1
++        st.n = None
+diff --git a/tests/test_perf.py b/tests/test_perf.py
+new file mode 100644
+index 0000000..023aa84
+--- /dev/null
++++ b/tests/test_perf.py
+@@ -0,0 +1,86 @@
++"""Tests des optimisations : révision en mémoire, saisie groupée par lots, cache de la cartographie.
++
++Réutilise les outils de test_app.py (Base, seed, ENV) sans modifier ce fichier.
++Lancer :  python -m unittest discover -s tests -t .
++"""
++from unittest import mock
++
++from rga import create_app, rev
++from tests.test_app import Base
++
++ROW = {"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": 101, "Interviewer": "Enq1", "nbre_Entretien": 3}
++
++
++def spy(cls, name, calls, when=lambda *a, **k: True):
++    """Remplace `cls.name` par un espion qui compte les appels (et appelle l'original)."""
++    real = getattr(cls, name)
++
++    def wrapper(self, *a, **k):
++        if when(self, *a, **k):
++            calls.append((a, k))
++        return real(self, *a, **k)
++    return mock.patch.object(cls, name, wrapper)
++
++
++class RevisionCacheTests(Base):
++    """`rev.current()` : lue en mémoire (TTL), invalidée par chaque écriture du processus."""
++
++    def spy_rev_reads(self):
++        calls = []
++        return spy(type(self.db.meta), "find_one", calls, lambda coll, flt=None, *a, **k: flt == {"_id": "rev"}), calls
++
++    def changes(self):
++        r = self.c.get("/api/changes")
++        self.assertEqual(r.status_code, 200)
++        return r.get_json()["rev"]
++
++    def test_polling_reads_mongodb_once_within_the_ttl(self):
++        self.login()
++        patch, calls = self.spy_rev_reads()
++        with patch:
++            for _ in range(6):
++                self.changes()
++        self.assertEqual(len(calls), 1)
++
++    def test_own_write_is_visible_immediately(self):
++        self.login()
++        patch, calls = self.spy_rev_reads()
++        with patch:
++            r0 = self.changes()
++            self.assertEqual(self.changes(), r0)
++            self.assertEqual(len(calls), 1)
++            self.assertEqual(self.c.post("/api/suivi", json=ROW).status_code, 200)
++            self.assertGreater(self.changes(), r0)   # pas d'attente du TTL
++            self.assertEqual(len(calls), 2)           # une seule relecture, provoquée par l'écriture
++
++    def test_write_made_elsewhere_is_seen_after_the_ttl(self):
++        self.login()
++        r0 = self.changes()
++        self.db.meta.update_one({"_id": "rev"}, {"$set": {"n": r0 + 50}}, upsert=True)   # autre processus / modification à la main
++        self.assertEqual(self.changes(), r0)                                             # encore dans le TTL
++        with mock.patch.object(rev, "TTL", 0):                                           # TTL écoulé
++            self.assertEqual(self.changes(), r0 + 50)
++
++    def test_a_read_that_raced_with_a_write_is_not_memorised(self):
++        """Une lecture lancée avant une écriture ne doit pas écraser l'invalidation faite par cette écriture."""
++        cls = type(self.db.meta)
++        real = cls.find_one
++
++        def racing(coll, flt=None, *a, **k):
++            out = real(coll, flt, *a, **k)   # lit l'ancienne valeur…
++            rev.bump()                        # …une écriture passe avant que la lecture soit mémorisée
++            return out
++        with self.app.app_context():
++            with mock.patch.object(cls, "find_one", racing):
++                self.assertEqual(rev.current(), 0)   # l'appelant reçoit l'ancienne valeur (légitime)
++            self.assertEqual(rev.current(), 1)       # mais elle n'a pas été mémorisée
++
++    def test_each_application_has_its_own_state(self):
++        self.login()
++        self.assertEqual(self.changes(), 0)
++        app2 = create_app(dict(self.env), dotenv=False)   # le même processus peut héberger plusieurs applications (c'est le cas des tests)
++        with app2.app_context():
++            self.assertEqual(rev.current(), 0)
++            rev.bump()
++            self.assertEqual(rev.current(), 1)
++        self.assertEqual(self.changes(), 0)   # la première application n'a rien vu
+-- 
+2.43.0
+
+
+From a8835b5ce316fa4fad90034e76c9dbb454d8873d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 13:34:04 +0000
+Subject: [PATCH 2/4] =?UTF-8?q?Saisie=20group=C3=A9e=20:=20validation=20pa?=
+ =?UTF-8?q?r=20lots=20(5=20lectures=20au=20lieu=20de=205=20par=20ligne)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+POST /api/suivi/multi validait chaque ligne séparément (délégation, affectation, superviseurs,
+enquêteurs, doublon) : 156 lectures MongoDB pour 31 lignes. validate_suivi_lines() lit la délégation,
+les enquêteurs autorisés et les saisies existantes une seule fois (6 lectures au total avec le
+compte), avec les mêmes règles, les mêmes messages et le même ordre des erreurs.
+tests/fakes.py : find() accepte collation, $in insensible à la casse.
+---
+ README.md                 |  3 +-
+ rga/routes/data_routes.py | 19 ++------
+ rga/validation.py         | 98 +++++++++++++++++++++++++++++++++++----
+ tests/fakes.py            |  9 ++--
+ tests/test_perf.py        | 77 ++++++++++++++++++++++++++++++
+ 5 files changed, 178 insertions(+), 28 deletions(-)
+
+diff --git a/README.md b/README.md
+index a8f93da..5da0474 100644
+--- a/README.md
++++ b/README.md
+@@ -90,7 +90,8 @@ date de moins de `SESSION_IDLE_SECONDS`. Endpoint : `GET /api/presence` (admin).
+ (enquêteur + nombre d'entretiens). Le bouton « + Ajouter un enquêteur » ajoute une ligne (un enquêteur ne peut être choisi qu'une fois), « ✕ » la retire, et le total
+ est affiché. Un enregistrement est créé par enquêteur. Côté serveur : `POST /api/suivi/multi` (`{date_jour, Delegation, ZDA, lignes:[{Interviewer, nbre_Entretien}]}`,
+ 50 lignes maximum), mêmes règles qu'une saisie simple, **tout ou rien** (rien n'est écrit si une seule ligne est invalide). La modification d'une ligne existante reste
+-un formulaire simple.
++un formulaire simple. La validation (`validate_suivi_lines` dans `rga/validation.py`) lit la base **5 fois en tout**, quel que soit le nombre de lignes (délégation, affectation, superviseurs,
++enquêteurs autorisés, saisies déjà enregistrées) ; la première erreur dans l'ordre des lignes est celle qui est renvoyée. L'index unique reste le filet de sécurité contre une saisie simultanée.
+ 
+ ## Rapport détaillé d'avancement (administrateur)
+ 
+diff --git a/rga/routes/data_routes.py b/rga/routes/data_routes.py
+index 4a0f068..9a06676 100644
+--- a/rga/routes/data_routes.py
++++ b/rga/routes/data_routes.py
+@@ -13,7 +13,7 @@ from ..auth import auth, mine
+ from ..ctx import db
+ from ..exc import ValidationError
+ from ..http import body
+-from ..validation import DUP_MSG, SHEETS, check_suivi, check_unique_suivi, clean, to_doc
++from ..validation import DUP_MSG, SHEETS, check_suivi, check_unique_suivi, clean, to_doc, validate_suivi_lines
+ 
+ MAX_MULTI = 50   # enquêteurs maximum par saisie groupée
+ MAX_ZDA = 200    # ZDA maximum par affectation groupée
+@@ -105,27 +105,14 @@ def add_multi():
+     """Saisie groupée : une date + une ZDA, puis le nombre d'entretiens de plusieurs enquêteurs.
+ 
+     Tout ou rien : chaque ligne est entièrement validée (mêmes règles qu'une saisie simple) avant la moindre écriture.
++    La validation lit la base un nombre fixe de fois (voir `validate_suivi_lines`), quel que soit le nombre de lignes.
+     """
+     d = body()
+     lignes = d.get("lignes")
+     if not isinstance(lignes, list) or not 1 <= len(lignes) <= MAX_MULTI:
+         raise ValidationError(f"Saisissez entre 1 et {MAX_MULTI} enquêteurs")
+     guard("suivi")
+-    docs, vus = [], set()
+-    for k, l in enumerate(lignes, 1):
+-        if not isinstance(l, dict):
+-            raise ValidationError(f"Ligne {k} : champs invalides ou manquants")
+-        try:
+-            vals = clean("suivi", {"date_jour": d.get("date_jour"), "Delegation": d.get("Delegation"), "ZDA": d.get("ZDA"),
+-                                   "Interviewer": l.get("Interviewer"), "nbre_Entretien": l.get("nbre_Entretien")})
+-            check_suivi(vals, mine())
+-            check_unique_suivi(vals)   # une seule saisie par enquêteur, date et ZDA
+-        except ValidationError as e:
+-            raise ValidationError(f"Ligne {k} : {e}")
+-        if vals[3].lower() in vus:
+-            raise ValidationError(f"Ligne {k} : enquêteur en double ({vals[3]})")
+-        vus.add(vals[3].lower())
+-        docs.append(to_doc("suivi", vals))
++    docs = [to_doc("suivi", v) for v in validate_suivi_lines(d, lignes, mine())]
+     try:
+         db.suivi.insert_many(docs)
+     except BulkWriteError as e:
+diff --git a/rga/validation.py b/rga/validation.py
+index 6fe6ae5..c5534cf 100644
+--- a/rga/validation.py
++++ b/rga/validation.py
+@@ -13,7 +13,12 @@ SHEETS = {   # nom de collection -> colonnes (même ordre que l'ancien Excel)
+ }
+ 
+ 
+-def clean(name, d):
++def delegation_exists(nom):
++    return db.delegations.count_documents({"nom": nom}, limit=1) > 0
++
++
++def clean(name, d, known_delegation=None):
++    """Valide et convertit une ligne. `known_delegation(nom)` remplace la requête sur `delegations` (saisie groupée : une seule requête)."""
+     cols = SHEETS[name]["cols"]
+     try:
+         vals = [dt.date.fromisoformat(str(d[cols[0]])[:10])]
+@@ -33,22 +38,36 @@ def clean(name, d):
+     if any(isinstance(v, str) and len(v) > 100 for v in vals):
+         raise ValidationError("Valeur trop longue")
+     # la délégation doit exister dans le référentiel (empêche l'injection de HTML / formules Excel)
+-    if not db.delegations.count_documents({"nom": vals[1]}, limit=1):
++    if not (known_delegation or delegation_exists)(vals[1]):
+         raise ValidationError("Délégation inconnue")
+     return vals
+ 
+ 
+-def check_suivi(v, only=None):
+-    """Vérifie que la ZDA est affectée (au superviseur `only` s'il est donné) et que l'enquêteur lui appartient."""
+-    sups = set(db.affectation.distinct("Supervisor", {"ZDA": v[2]}))
++NOT_OWN_MSG = "Cet enquêteur n’appartient pas au superviseur affecté à cette ZDA"
++
++
++def _supervisor_codes(zda, only=None):
++    """Codes des superviseurs auxquels la ZDA est affectée (au seul superviseur `only` s'il est donné)."""
++    sups = set(db.affectation.distinct("Supervisor", {"ZDA": zda}))
+     if only:
+         sups &= {only}
+     if not sups:
+         raise ValidationError("Cette ZDA ne figure pas dans la liste de vos affectations" if only
+-                         else "Cette ZDA ne figure pas dans la liste des affectations")
+-    codes = [x["code"] for x in db.supervisors.find({"nom": {"$in": list(sups)}}, {"code": 1})]
++                              else "Cette ZDA ne figure pas dans la liste des affectations")
++    return [x["code"] for x in db.supervisors.find({"nom": {"$in": list(sups)}}, {"code": 1})]
++
++
++def check_suivi(v, only=None):
++    """Vérifie que la ZDA est affectée (au superviseur `only` s'il est donné) et que l'enquêteur lui appartient."""
++    codes = _supervisor_codes(v[2], only)
+     if not db.interviewers.count_documents({"code_s": {"$in": codes}, "nom": v[3]}, limit=1):
+-        raise ValidationError("Cet enquêteur n’appartient pas au superviseur affecté à cette ZDA")
++        raise ValidationError(NOT_OWN_MSG)
++
++
++def interviewers_allowed(zda, only=None):
++    """Noms des enquêteurs autorisés sur cette ZDA : mêmes règles que `check_suivi`, lues une fois pour toute une saisie groupée."""
++    codes = _supervisor_codes(zda, only)
++    return {x["nom"] for x in db.interviewers.find({"code_s": {"$in": codes}}, {"nom": 1})}
+ 
+ 
+ def check_unique_suivi(v, exclude=None):
+@@ -64,6 +83,69 @@ def check_unique_suivi(v, exclude=None):
+         raise ValidationError(DUP_MSG.format(v[3]))
+ 
+ 
++def validate_suivi_lines(d, lignes, only=None):
++    """Valide une saisie groupée (même date, délégation et ZDA pour toutes les lignes) avec un nombre FIXE de requêtes.
++
++    Mêmes règles, mêmes messages et même ordre des erreurs que `clean` + `check_suivi` + `check_unique_suivi` appliqués ligne par
++    ligne (la première erreur dans l'ordre des lignes est celle qui est levée, préfixée par « Ligne k : »), mais la délégation, les
++    enquêteurs autorisés et les saisies existantes sont lus une seule fois au lieu d'une fois par ligne : 5 requêtes, que la saisie
++    compte 2 ou 50 lignes. Renvoie les valeurs validées de chaque ligne ; ne modifie rien.
++    """
++    deleg, autorises = {}, {}
++
++    def delegation_connue(nom):
++        if nom not in deleg:
++            deleg[nom] = delegation_exists(nom)
++        return deleg[nom]
++
++    # Passe 1 : contrôles « locaux » de chaque ligne (aucune requête redondante) -> (valeurs, message d'erreur)
++    prepared = []
++    for k, l in enumerate(lignes, 1):
++        if not isinstance(l, dict):
++            prepared.append((None, f"Ligne {k} : champs invalides ou manquants"))
++            continue
++        try:
++            vals = clean("suivi", {"date_jour": d.get("date_jour"), "Delegation": d.get("Delegation"), "ZDA": d.get("ZDA"),
++                                   "Interviewer": l.get("Interviewer"), "nbre_Entretien": l.get("nbre_Entretien")},
++                         delegation_connue)
++            if vals[2] not in autorises:
++                try:
++                    autorises[vals[2]] = interviewers_allowed(vals[2], only)
++                except ValidationError as e:
++                    autorises[vals[2]] = str(e)   # ZDA non affectée : même message pour toutes les lignes
++            ok = autorises[vals[2]]
++            if isinstance(ok, str):
++                raise ValidationError(ok)
++            if vals[3] not in ok:
++                raise ValidationError(NOT_OWN_MSG)
++            prepared.append((vals, None))
++        except ValidationError as e:
++            prepared.append((None, f"Ligne {k} : {e}"))
++
++    # Une seule requête pour les saisies déjà enregistrées (date et ZDA communes à toutes les lignes ; nom sans tenir compte de la casse)
++    valides = [v for v, err in prepared if err is None]
++    existants = set()
++    if valides:
++        jour = valides[0][0]
++        flt = {"date_jour": dt.datetime(jour.year, jour.month, jour.day), "ZDA": valides[0][2],
++               "Interviewer": {"$in": [v[3] for v in valides]}}
++        existants = {str(x.get("Interviewer", "")).lower() for x in db.suivi.find(flt, {"Interviewer": 1}, collation=CI)}
++
++    # Passe 2 : dans l'ordre des lignes, la première erreur l'emporte
++    out, vus = [], set()
++    for k, (vals, err) in enumerate(prepared, 1):
++        if err:
++            raise ValidationError(err)
++        nom = vals[3].lower()
++        if nom in existants:
++            raise ValidationError(f"Ligne {k} : " + DUP_MSG.format(vals[3]))
++        if nom in vus:
++            raise ValidationError(f"Ligne {k} : enquêteur en double ({vals[3]})")
++        vus.add(nom)
++        out.append(vals)
++    return out
++
++
+ def to_doc(name, vals):
+     cols = SHEETS[name]["cols"]
+     doc = dict(zip(cols, vals))
+diff --git a/tests/fakes.py b/tests/fakes.py
+index ee411ae..a750ce9 100644
+--- a/tests/fakes.py
++++ b/tests/fakes.py
+@@ -58,7 +58,10 @@ class Collection:
+         for k, v in (flt or {}).items():
+             dv = doc.get(k)
+             if isinstance(v, dict) and "$in" in v:
+-                if dv not in v["$in"]:
++                pool = v["$in"]
++                if ci and isinstance(dv, str):   # collation insensible à la casse
++                    pool, dv = [p.lower() if isinstance(p, str) else p for p in pool], dv.lower()
++                if dv not in pool:
+                     return False
+             elif isinstance(v, dict) and "$ne" in v:
+                 if dv == v["$ne"]:
+@@ -80,8 +83,8 @@ class Collection:
+         r = self._find(flt, ci=collation is not None)
+         return dict(r[0]) if r else None
+ 
+-    def find(self, flt=None, projection=None):
+-        return Cursor([dict(d) for d in self._find(flt)])
++    def find(self, flt=None, projection=None, collation=None):
++        return Cursor([dict(d) for d in self._find(flt, ci=collation is not None)])
+ 
+     def insert_one(self, doc):
+         doc.setdefault("_id", ObjectId())   # comme pymongo : l'_id est ajouté au document fourni
+diff --git a/tests/test_perf.py b/tests/test_perf.py
+index 023aa84..670416d 100644
+--- a/tests/test_perf.py
++++ b/tests/test_perf.py
+@@ -3,6 +3,7 @@
+ Réutilise les outils de test_app.py (Base, seed, ENV) sans modifier ce fichier.
+ Lancer :  python -m unittest discover -s tests -t .
+ """
++import datetime as dt
+ from unittest import mock
+ 
+ from rga import create_app, rev
+@@ -84,3 +85,79 @@ class RevisionCacheTests(Base):
+             rev.bump()
+             self.assertEqual(rev.current(), 1)
+         self.assertEqual(self.changes(), 0)   # la première application n'a rien vu
++
++
++class MultiEntryBatchTests(Base):
++    """`POST /api/suivi/multi` : nombre de lectures indépendant du nombre de lignes, mêmes erreurs qu'avant."""
++
++    def setUp(self):
++        super().setUp()
++        for i in range(3, 33):   # Enq3 … Enq32, tous rattachés au superviseur S01
++            self.db.interviewers.insert_one({"code_s": "S01", "code": f"E{i}", "nom": f"Enq{i}"})
++        self.sup = self.app.test_client()
++        self.login(self.sup, login="S01", pw="passe-ali-123")
++
++    def post(self, lignes, jour="2026-11-02", zda=101, deleg="Nabeul"):
++        return self.sup.post("/api/suivi/multi", json={"date_jour": jour, "Delegation": deleg, "ZDA": zda, "lignes": lignes})
++
++    @staticmethod
++    def lines(*noms):
++        return [{"Interviewer": n, "nbre_Entretien": 1} for n in noms]
++
++    def error(self, r):
++        self.assertEqual(r.status_code, 400)
++        return r.get_json()["error"]
++
++    def reads(self, lignes, jour):
++        calls = []
++        cls = type(self.db.suivi)
++        with spy(cls, "count_documents", calls), spy(cls, "find", calls), spy(cls, "find_one", calls), spy(cls, "distinct", calls):
++            r = self.post(lignes, jour=jour)
++        self.assertEqual(r.status_code, 200, r.get_json())
++        return len(calls)
++
++    def test_number_of_reads_does_not_depend_on_the_number_of_lines(self):
++        petit = self.reads(self.lines("Enq1", "Enq3"), "2026-11-02")
++        grand = self.reads(self.lines("Enq1", *[f"Enq{i}" for i in range(3, 33)]), "2026-11-03")
++        self.assertEqual(petit, grand)
++        self.assertLessEqual(grand, 12)   # contre plus de 150 lectures avec une validation ligne par ligne
++        self.assertEqual(self.db.suivi.count_documents({}), 2 + 31)
++
++    def test_first_error_in_line_order_wins(self):
++        self.assertEqual(self.post(self.lines("Enq3")).status_code, 200)
++        # ligne 1 = saisie déjà existante, ligne 2 = valeur invalide : c'est la ligne 1 qui est signalée
++        e = self.error(self.post([{"Interviewer": "Enq3", "nbre_Entretien": 1}, {"Interviewer": "Enq1", "nbre_Entretien": -1}]))
++        self.assertTrue(e.startswith("Ligne 1 :") and "existe déjà" in e, e)
++        # ligne 2 = valeur invalide, ligne 3 = saisie déjà existante : c'est la ligne 2
++        e = self.error(self.post([{"Interviewer": "Enq1", "nbre_Entretien": 1}, {"Interviewer": "Enq4", "nbre_Entretien": -1},
++                                  {"Interviewer": "Enq3", "nbre_Entretien": 1}]))
++        self.assertTrue(e.startswith("Ligne 2 :"), e)
++        self.assertEqual(self.db.suivi.count_documents({}), 1)
++
++    def test_existing_entry_is_found_whatever_the_case(self):
++        """L'unicité (date, ZDA, enquêteur) ignore la casse, comme l'index unique : une saisie enregistrée en « enq3 » bloque « Enq3 »."""
++        self.db.suivi.insert_one({"date_jour": dt.datetime(2026, 11, 2), "Delegation": "Nabeul", "ZDA": 101,
++                                  "Interviewer": "enq3", "nbre_Entretien": 1})
++        e = self.error(self.post(self.lines("Enq1", "Enq3")))
++        self.assertTrue(e.startswith("Ligne 2 :") and "existe déjà" in e, e)
++        self.assertEqual(self.db.suivi.count_documents({}), 1)
++
++    def test_in_batch_duplicate_and_foreign_interviewer(self):
++        self.assertTrue(self.error(self.post(self.lines("Enq1", "Enq3", "Enq3"))).startswith("Ligne 3 : enquêteur en double"))
++        self.assertTrue(self.error(self.post(self.lines("Enq1", "Enq2"))).startswith("Ligne 2 :"))   # Enq2 = autre superviseur
++        self.assertTrue(self.error(self.post(self.lines("Enq1", "enq3"))).startswith("Ligne 2 :"))   # le nom doit être exact (comme avant)
++
++    def test_unknown_delegation_unassigned_zda_and_malformed_line(self):
++        self.assertEqual(self.error(self.post(self.lines("Enq1"), deleg="Inconnue")), "Ligne 1 : Délégation inconnue")
++        e = self.error(self.post(self.lines("Enq1", "Enq3"), zda=102))
++        self.assertEqual(e, "Ligne 1 : Cette ZDA ne figure pas dans la liste de vos affectations")
++        self.assertEqual(self.error(self.post([{"Interviewer": "Enq1", "nbre_Entretien": 1}, "x"])), "Ligne 2 : champs invalides ou manquants")
++        self.assertEqual(self.db.suivi.count_documents({}), 0)
++
++    def test_administrator_is_not_limited_to_one_supervisor(self):
++        adm = self.app.test_client()
++        self.login(adm)
++        r = adm.post("/api/suivi/multi", json={"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": 102, "lignes": self.lines("Enq2")})
++        self.assertEqual(r.status_code, 200)
++        r = adm.post("/api/suivi/multi", json={"date_jour": "2026-11-03", "Delegation": "Nabeul", "ZDA": 102, "lignes": self.lines("Enq1")})
++        self.assertEqual(r.status_code, 400)   # Enq1 n'appartient pas au superviseur affecté à la ZDA 102
+-- 
+2.43.0
+
+
+From 943c5b1c46639b22efd4c0b4fff9c8ca4077c236 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 13:35:53 +0000
+Subject: [PATCH 3/4] =?UTF-8?q?Cartographie=20:=20r=C3=A9ponse=20/api/cart?=
+ =?UTF-8?q?o=20gard=C3=A9e=20en=20m=C3=A9moire=20(TTL=2010=20min)=20par=20?=
+ =?UTF-8?q?jeu=20de=20ZDA?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Les géométries sont lourdes et changent rarement, mais étaient relues dans MongoDB et resérialisées
+à chaque appel (puis recompressées en gzip). La réponse sérialisée est désormais mémorisée avec un
+ETag (qui active aussi le cache gzip existant). Clé = ensemble des ZDA visibles : un superviseur ne
+reçoit jamais le périmètre d'un autre et voit une nouvelle affectation sans attendre le TTL.
+Projection {code, geographie} ; PayloadCache.clear().
+---
+ README.md                  |  2 ++
+ rga/__init__.py            |  2 ++
+ rga/cache.py               |  4 +++
+ rga/routes/carto_routes.py | 39 ++++++++++++++------
+ tests/test_app.py          |  1 +
+ tests/test_perf.py         | 74 +++++++++++++++++++++++++++++++++++++-
+ 6 files changed, 110 insertions(+), 12 deletions(-)
+
+diff --git a/README.md b/README.md
+index 5da0474..679dfcf 100644
+--- a/README.md
++++ b/README.md
+@@ -173,6 +173,8 @@ Menu « Cartographie » : chaque ZDA est dessinée sur la carte, colorée selon
+   ou le même objet stocké en texte JSON sont aussi acceptés ; un contenu inutilisable est ignoré (la ZDA est comptée « sans géographie »).
+ - **Serveur** : `GET /api/carto` ne renvoie que les géométries (`properties.code` = code ZDA), avec le même périmètre que `/api/data` : un superviseur ne reçoit que les ZDA qui lui sont affectées.
+   Le champ `geographie` n'est pas ajouté à `/api/data`, pour ne pas alourdir le sondage temps réel.
++  La réponse (JSON déjà sérialisé, avec un ETag) est gardée en mémoire 10 min (`CARTO_TTL`) par **jeu de ZDA visibles** : une affectation modifiée change la clé, donc un superviseur ne voit jamais la carte d'un autre.
++  Une géométrie modifiée **à la main** dans MongoDB apparaît au plus tard après 10 min (ou au redémarrage). Le cache est propre à chaque processus gunicorn.
+ - **Chiffres** : calculés dans le navigateur depuis `/api/data` (donc en temps réel, sans repositionner la carte). Approuvés = somme de `nbre_Entretien` pour la ZDA ; avancement = approuvés / prévu (`expl`), plafonné à 100 %,
+   comme le tableau de bord.
+ - **Leaflet 1.9.4** est hébergé dans `static/assets/leaflet/` (la CSP n'autorise que `'self'` pour les scripts). Le fond OpenStreetMap est la seule ressource externe : `img-src` autorise
+diff --git a/rga/__init__.py b/rga/__init__.py
+index d984bd7..6c7f8c4 100644
+--- a/rga/__init__.py
++++ b/rga/__init__.py
+@@ -5,6 +5,7 @@ from flask import Flask
+ from werkzeug.security import generate_password_hash
+ 
+ from .cache import PayloadCache
++from .routes.carto_routes import CARTO_TTL
+ from .config import BASE, Settings
+ from .db import init_db
+ from .errors import register_errors
+@@ -22,6 +23,7 @@ def create_app(env=None, dotenv=True):
+     app.extensions["rga.settings"] = s
+     app.extensions["rga.throttle"] = Throttle()
+     app.extensions["rga.data_cache"] = PayloadCache()
++    app.extensions["rga.carto_cache"] = PayloadCache(ttl=CARTO_TTL, max_items=64)   # géométries : changent rarement, un élément par périmètre
+     app.extensions["rga.admin_hash"] = generate_password_hash(s.password or "changeme")
+     app.extensions["rga.shell"] = build_shell(s.public_url, s.idle_seconds)
+     if s.production:
+diff --git a/rga/cache.py b/rga/cache.py
+index 3809356..2792dcc 100644
+--- a/rga/cache.py
++++ b/rga/cache.py
+@@ -27,3 +27,7 @@ class PayloadCache:
+             self._d[key] = (time.monotonic(), value)
+             while len(self._d) > self.max_items:   # borne la mémoire : retire le plus ancien
+                 self._d.pop(min(self._d, key=lambda k: self._d[k][0]))
++
++    def clear(self):
++        with self._mutex:
++            self._d.clear()
+diff --git a/rga/routes/carto_routes.py b/rga/routes/carto_routes.py
+index fa5d69d..361c6e3 100644
+--- a/rga/routes/carto_routes.py
++++ b/rga/routes/carto_routes.py
+@@ -3,15 +3,18 @@
+ Seules les géométries sortent ici. Les chiffres (entretiens approuvés, prévu, avancement) sont calculés côté navigateur
+ à partir de /api/data, qui est rafraîchi en temps réel : la carte reste donc toujours alignée sur le tableau de bord.
+ """
++import hashlib
+ import json
+ 
+-from flask import Blueprint, jsonify, session
++from flask import Blueprint, current_app, session
+ 
+ from ..auth import auth
+ from ..ctx import db
+ 
+ bp = Blueprint("carto", __name__)
+ 
++CARTO_TTL = 600   # secondes : une géométrie modifiée à la main dans MongoDB apparaît au plus tard après ce délai (ou au redémarrage)
++
+ GEOMETRIES = {"Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"}
+ 
+ 
+@@ -45,14 +48,28 @@ def geometry_of(g):
+ @bp.get("/api/carto")
+ @auth
+ def carto():
+-    """FeatureCollection des ZDA ayant une géographie ; `properties.code` sert de jointure avec les données de suivi."""
+-    query = None
++    """FeatureCollection des ZDA ayant une géographie ; `properties.code` sert de jointure avec les données de suivi.
++
++    Les géométries pèsent lourd et changent rarement : la réponse (JSON déjà sérialisé) est gardée en mémoire `CARTO_TTL` secondes,
++    par périmètre. La clé est le **jeu de ZDA** visibles (et non l'identité du superviseur) : une affectation modifiée change la clé,
++    donc un superviseur ne voit jamais une carte périmée ni celle d'un autre périmètre. L'ETag (empreinte du contenu) permet aussi
++    au cache gzip de `security.py` de ne compresser qu'une fois.
++    """
++    codes = None   # administrateur et observateur : toutes les ZDA
+     if session.get("role") == "superviseur":   # même périmètre que /api/data : seulement les ZDA affectées au superviseur
+-        mes = {a["ZDA"] for a in db.affectation.find({"Supervisor": session["name"]})}
+-        query = {"code": {"$in": list(mes)}}
+-    feats = []
+-    for z in db.zda.find(query or {}):
+-        geom = geometry_of(z.get("geographie"))
+-        if geom:
+-            feats.append({"type": "Feature", "properties": {"code": z.get("code")}, "geometry": geom})
+-    return jsonify(type="FeatureCollection", features=feats)
++        codes = frozenset(a["ZDA"] for a in db.affectation.find({"Supervisor": session["name"]}, {"ZDA": 1}))
++    cache = current_app.extensions["rga.carto_cache"]
++    hit = cache.get(codes)   # None = tout le monde ; frozenset = périmètre d'un superviseur
++    if hit is None:
++        query = {} if codes is None else {"code": {"$in": list(codes)}}
++        feats = []
++        for z in db.zda.find(query, {"code": 1, "geographie": 1}):
++            geom = geometry_of(z.get("geographie"))
++            if geom:
++                feats.append({"type": "Feature", "properties": {"code": z.get("code")}, "geometry": geom})
++        payload = current_app.json.dumps({"type": "FeatureCollection", "features": feats}).encode()
++        hit = (payload, hashlib.sha1(payload).hexdigest()[:20])
++        cache.put(codes, hit)
++    r = current_app.response_class(hit[0], mimetype="application/json")
++    r.set_etag(hit[1])
++    return r
+diff --git a/tests/test_app.py b/tests/test_app.py
+index 3662ef2..d23f8cf 100644
+--- a/tests/test_app.py
++++ b/tests/test_app.py
+@@ -793,6 +793,7 @@ class CartoTests(Base):
+ 
+     def geo(self, code, value):
+         self.db.zda.update_one({"code": code}, {"$set": {"geographie": value}})
++        self.app.extensions["rga.carto_cache"].clear()   # modification faite à la main : le cache ne la voit qu'à l'expiration du TTL
+ 
+     def codes(self, c=None):
+         r = (c or self.c).get("/api/carto")
+diff --git a/tests/test_perf.py b/tests/test_perf.py
+index 670416d..824ac33 100644
+--- a/tests/test_perf.py
++++ b/tests/test_perf.py
+@@ -4,10 +4,13 @@ Réutilise les outils de test_app.py (Base, seed, ENV) sans modifier ce fichier.
+ Lancer :  python -m unittest discover -s tests -t .
+ """
+ import datetime as dt
++import json
++import time
+ from unittest import mock
+ 
+ from rga import create_app, rev
+-from tests.test_app import Base
++from rga.routes import carto_routes
++from tests.test_app import FEAT, Base
+ 
+ ROW = {"date_jour": "2026-11-02", "Delegation": "Nabeul", "ZDA": 101, "Interviewer": "Enq1", "nbre_Entretien": 3}
+ 
+@@ -161,3 +164,72 @@ class MultiEntryBatchTests(Base):
+         self.assertEqual(r.status_code, 200)
+         r = adm.post("/api/suivi/multi", json={"date_jour": "2026-11-03", "Delegation": "Nabeul", "ZDA": 102, "lignes": self.lines("Enq1")})
+         self.assertEqual(r.status_code, 400)   # Enq1 n'appartient pas au superviseur affecté à la ZDA 102
++
++
++class CartoCacheTests(Base):
++    """`/api/carto` : géométries gardées en mémoire par périmètre, sans jamais mélanger les périmètres."""
++
++    def setUp(self):
++        super().setUp()
++        for code in (101, 102):
++            self.db.zda.update_one({"code": code}, {"$set": {"geographie": FEAT}})
++        self.cache = self.app.extensions["rga.carto_cache"]
++        self.login()   # administrateur (self.c)
++
++    def client(self, login, pw):
++        c = self.app.test_client()
++        self.login(c, login=login, pw=pw)
++        return c
++
++    def codes(self, c=None):
++        r = (c or self.c).get("/api/carto")
++        self.assertEqual(r.status_code, 200)
++        return sorted(f["properties"]["code"] for f in r.get_json()["features"])
++
++    def test_second_request_does_not_rebuild_the_geometries(self):
++        with mock.patch.object(carto_routes, "geometry_of", wraps=carto_routes.geometry_of) as g:
++            self.assertEqual(self.codes(), [101, 102])
++            n = g.call_count
++            self.assertGreater(n, 0)
++            for _ in range(3):
++                self.assertEqual(self.codes(), [101, 102])
++            self.assertEqual(g.call_count, n)
++
++    def test_manual_change_appears_after_the_ttl(self):
++        self.assertEqual(self.codes(), [101, 102])
++        self.db.zda.update_one({"code": 102}, {"$set": {"geographie": None}})   # modification à la main dans MongoDB
++        self.assertEqual(self.codes(), [101, 102])                              # pas encore visible : dans le TTL
++        with mock.patch("time.monotonic", return_value=time.monotonic() + carto_routes.CARTO_TTL + 1):
++            self.assertEqual(self.codes(), [101])
++        self.assertEqual(self.cache.ttl, carto_routes.CARTO_TTL)
++
++    def test_scopes_never_leak_into_each_other(self):
++        self.assertEqual(self.codes(), [101, 102])   # l'administrateur remplit le cache en premier
++        ali = self.client("S01", "passe-ali-123")
++        sami = self.client("S02", "passe-sami-123")
++        self.assertEqual(self.codes(ali), [101])
++        self.assertEqual(self.codes(sami), [102])
++        self.assertEqual(self.codes(ali), [101])
++        self.assertEqual(self.codes(), [101, 102])
++
++    def test_supervisor_sees_a_new_affectation_immediately(self):
++        ali = self.client("S01", "passe-ali-123")
++        self.assertEqual(self.codes(ali), [101])
++        self.db.affectation.insert_one({"Jour": dt.datetime(2026, 11, 1), "Delegation": "Nabeul", "Secteur": "Secteur 1",
++                                        "ZDA": 102, "Supervisor": "Ali"})
++        self.assertEqual(self.codes(ali), [101, 102])   # la clé du cache est le jeu de ZDA : pas d'attente du TTL
++
++    def test_requires_login_even_when_cached(self):
++        self.assertEqual(self.codes(), [101, 102])
++        self.assertEqual(self.app.test_client().get("/api/carto").status_code, 401)
++
++    def test_response_is_valid_json_with_a_stable_etag_and_stays_uncacheable(self):
++        r1, r2 = self.c.get("/api/carto"), self.c.get("/api/carto")
++        self.assertEqual(r1.mimetype, "application/json")
++        self.assertEqual(json.loads(r1.get_data())["type"], "FeatureCollection")
++        self.assertEqual(r1.headers["ETag"], r2.headers["ETag"])
++        self.assertEqual(r1.get_data(), r2.get_data())
++        self.assertEqual(r1.headers["Cache-Control"], "no-store")   # données de session : jamais stockées par le navigateur
++        self.db.zda.update_one({"code": 102}, {"$set": {"geographie": None}})   # le contenu change : l'ETag aussi
++        self.cache.clear()
++        self.assertNotEqual(self.c.get("/api/carto").headers["ETag"], r1.headers["ETag"])
+-- 
+2.43.0
+
+
+From 4c08a33ee88eaefa9a79eba7df3903a227079aac Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:33:39 +0000
+Subject: [PATCH 4/4] =?UTF-8?q?Nettoyage=20:=20retire=20les=2019=20.pyc=20?=
+ =?UTF-8?q?versionn=C3=A9s=20et=20corrige=20la=20note=20sur=20la=20version?=
+ =?UTF-8?q?=20de=20Python?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- rga/**/__pycache__/*.cpython-314.pyc étaient suivis malgré le .gitignore (git rm --cached) ;
+- README : la version de Python vient de PYTHON_VERSION (render.yaml), le fichier .python-version cité n'existe pas.
+---
+ README.md                                       |   2 +-
+ rga/__pycache__/__init__.cpython-314.pyc        | Bin 2086 -> 0 bytes
+ rga/__pycache__/auth.cpython-314.pyc            | Bin 7523 -> 0 bytes
+ rga/__pycache__/clock.cpython-314.pyc           | Bin 566 -> 0 bytes
+ rga/__pycache__/config.cpython-314.pyc          | Bin 5610 -> 0 bytes
+ rga/__pycache__/ctx.cpython-314.pyc             | Bin 1152 -> 0 bytes
+ rga/__pycache__/db.cpython-314.pyc              | Bin 2313 -> 0 bytes
+ rga/__pycache__/errors.cpython-314.pyc          | Bin 3825 -> 0 bytes
+ rga/__pycache__/http.cpython-314.pyc            | Bin 569 -> 0 bytes
+ rga/__pycache__/rev.cpython-314.pyc             | Bin 1079 -> 0 bytes
+ rga/__pycache__/security.cpython-314.pyc        | Bin 8260 -> 0 bytes
+ rga/__pycache__/site.cpython-314.pyc            | Bin 4153 -> 0 bytes
+ rga/__pycache__/throttle.cpython-314.pyc        | Bin 3113 -> 0 bytes
+ rga/__pycache__/validation.cpython-314.pyc      | Bin 5885 -> 0 bytes
+ rga/routes/__pycache__/__init__.cpython-314.pyc | Bin 637 -> 0 bytes
+ .../__pycache__/admin_routes.cpython-314.pyc    | Bin 7224 -> 0 bytes
+ .../__pycache__/auth_routes.cpython-314.pyc     | Bin 6351 -> 0 bytes
+ .../__pycache__/data_routes.cpython-314.pyc     | Bin 12992 -> 0 bytes
+ .../__pycache__/live_routes.cpython-314.pyc     | Bin 1230 -> 0 bytes
+ .../__pycache__/site_routes.cpython-314.pyc     | Bin 2854 -> 0 bytes
+ 20 files changed, 1 insertion(+), 1 deletion(-)
+ delete mode 100644 rga/__pycache__/__init__.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/auth.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/clock.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/config.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/ctx.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/db.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/errors.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/http.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/rev.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/security.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/site.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/throttle.cpython-314.pyc
+ delete mode 100644 rga/__pycache__/validation.cpython-314.pyc
+ delete mode 100644 rga/routes/__pycache__/__init__.cpython-314.pyc
+ delete mode 100644 rga/routes/__pycache__/admin_routes.cpython-314.pyc
+ delete mode 100644 rga/routes/__pycache__/auth_routes.cpython-314.pyc
+ delete mode 100644 rga/routes/__pycache__/data_routes.cpython-314.pyc
+ delete mode 100644 rga/routes/__pycache__/live_routes.cpython-314.pyc
+ delete mode 100644 rga/routes/__pycache__/site_routes.cpython-314.pyc
+
+diff --git a/README.md b/README.md
+index 679dfcf..78c706c 100644
+--- a/README.md
++++ b/README.md
+@@ -64,7 +64,7 @@ Par défaut (sans `DEV=1`), l'application se comporte comme en production : elle
+ - Démarrage : `gunicorn app:app --workers 1 --threads 4 --timeout 60 --access-logfile -`
+   (un seul worker : le limiteur de tentatives de connexion est en mémoire)
+ - Health check : `/healthz`
+-- `runtime.txt` n'est pas lu par Render : la version de Python est fixée par `.python-version` et la variable `PYTHON_VERSION` (voir `render.yaml`).
++- `runtime.txt` n'est pas lu par Render : la version de Python est fixée par la variable `PYTHON_VERSION` (voir `render.yaml`, ou le tableau de bord pour un service créé à la main).
+ 
+ ## Expiration de session (5 minutes)
+ 
+diff --git a/rga/__pycache__/__init__.cpython-314.pyc b/rga/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index ed0413e9ec0fc10e54aee2445ec8953278e30bba..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 2086
+zcmZ`)O=ufO6rR<tq_rgf#c`a{B;MGK9T6gz#55&o4XX1arJ$NkkRb@K*V?hX@p@O8
+zosDIag9?G<kb_GLg`V1`&>9NKp$F%bYmW{##F^Tcw58WVO3!_>(s)a82WjVfZ{ECl
+zGjF~(XSzC52-;u$J&TDrLcelBv{)Owc?6(|bVSh%(xswACFo<tSV5-pAlJ!7r4Xla
+zz>=;M6NMyA7F4Q+a=h44NYPY?6UB5PLo*>x7CQ@Fv@67FvAfVidqUh%>@6IkheDhx
+z_7x7(!-GiA=;;CENVH#<hEcXN$U{i^dfl<BCbd0R)34>VbMKyeZwx*cwAangH9xTL
+z+M0!Z4ZD<JYGc>ePEYEW^IFNA!-12{m9i3xUv*4>5x|ieb}=z2HtMGDFMGr?7EFI3
+z8)M2x`5RZ5dIM8xyEPwdleTM9!<qxwO>oWjDJBLc#3Ot(QV}npn5#O&2|lg{#HK5t
+zNY4efV;TMeb{r7Zn+wFF)WKD8==|)H@Rt!%-h2hxCaOqW$=kFv-nOg9DqzuS6=feK
+z1e#I>iu$Q^gaxW(1k(3?>oHxv(Dq)J%dx30VH5S2q|vre8$jq78bp<7?ViX^pp$4u
+z8*lHUEW3P%VVfSFIwWw^>&gfSm42ZaZ-cUYpmjX7hB#UcB0ef`)c-4D*c*>nPec(N
+z=r<YqeOvedzsCfQdeEMTB!NVp{wHFUdxn{su#b9iuGUE&C6Fv6MqL?1W#uFSe|+kH
+z+KdDQOo^Pq`SuBeN>-rhb0Q|l)tLjeXN9&bi<1G{v4gZ_8R(c^y?oW2BlevD1K~7h
+z)Qp&!(`K=IcXn*n@+b$IkI7wNB=D0^poeA#4Gl;_{Txg96xdu{O^&qyaIdq4jCs$o
+zFk#(oF(3}mlrF4hNX^XoZDzJ4+NKgys|%)E!%KLzi(8r2lI@0^UhN2H3GPi1ud#B~
+zZoqQ!2CPI_vSHMLk6!jDfue{ACmT}@!!?(%VX&CzGlehDl-r)|63#o80(L{0F&6O(
+zO9sSrEpLgXa07PjLxu7QXC2{mVydVxgco0yst0pW$PCyN%h;BK4RGbTmJcJuvw|wG
+zaP0UpCX1^$sO6Sy3yhXcf^#t5STW}92I&nQFZ(syfYT=lzE}tUaEcLL1+sA_Lk3u)
+zl?f*KOy;J1rq8!IGNNf38@h6_at*2*3>k1t74bKWu!b4A`U*?IPI;x|)A=>zME76A
+zr-^=3d)E54)Z@+kZmRnW^~czg<a+W+W<B%M&5ifBPG8<E8{4Vb=HyQQkuNKsRbKX=
+z-|RpCo&No;Z*M(~J)UV!-Y@N(8hKFqw6r$yLK)gUb@uVC=42#~ez;*izy0j?%Zc*l
+zMEU3ITcgvh;my9`7s@-kLuY?5pE&EzM*ex}S!rwN<M!lBFO<QZr263AgL}<;d+Nnk
+z1A|}7-)FwbJk4+1*&fJ0lpkewmGr~O`=9J8y=%kU%3Hfi-`eE1a#Zv?>8|GWH?T{T
+zjg@X@kFca+SYFjI2rp19KF?p0)?Mk{PnM|pt;{DNuk&^-yfNX`VlitjOcqPD-j6U}
+zEYW&7!n`qc-v>`9Q+ykqoABnS;;y$Y7f;1HBD`{tQ`}VjU<vMzgD1#&5P8}4IphD7
+lB}saPuKj{Ken$g)X#5W}w8z1)_#NLvC;m?KNZp~ce*kNJ;1B=+
+
+diff --git a/rga/__pycache__/auth.cpython-314.pyc b/rga/__pycache__/auth.cpython-314.pyc
+deleted file mode 100644
+index 1bd9118b0a40f5806f977df5528c21700929664d..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 7523
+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
+Y4;v)0>S4qOQWFrX9@Tk}dUFx}4;<dZHUIzs
+
+diff --git a/rga/__pycache__/clock.cpython-314.pyc b/rga/__pycache__/clock.cpython-314.pyc
+deleted file mode 100644
+index cdb515ab9bac9c30e0675b6891b1039d2ba87b35..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 566
+zcmYjNJx?1!5S_g<Hi`MLguqRdEFThBAk$C)LFrIJW5G#*#&BBh7O>d6J?-uZ(Op4B
+zkoX1E$iKsXfHs$ORCFLma?7lPfsy9T+u3=ex4Sqt`VlbxO;%2Cu-@ClAe<M{{fs07
+z4-6cDN4AI|o>K+St%9f+$0M^)E2Mik^g}8kk2wu^Y!nkM-Dz{Wpm>xB*12Veg42-2
+znhLI|;o4}L$W&3?ic-N974w~TAdyC>r(udSQKD=0MnG`6O&ivhi`kt+$Y2)^oYf0}
+z5PP3shnx_PH1XztEL(HVgVp3k#Z9W>8p(%_gk%Ou@kpwO8EtpZ<X<+|o8Mc;XG!9#
+zW7ZsGAY^b_PtNlZ-)C_w4Kv*L)i8>NF!cmN20b98`efniXTNl@4S|J0yjowvP6lr_
+zw+9pN>NKppobU;xfo=<?74bHx57<{FgxrngnHojb_c4YfgTLkR>$S_ZUtjMEQ~lAJ
+yo0oh)lmU7!Td5VO5esjdhBqP^;@5vu<9K2JLst+UT|&rj*#86NUJ;+xS3Co}vv;om
+
+diff --git a/rga/__pycache__/config.cpython-314.pyc b/rga/__pycache__/config.cpython-314.pyc
+deleted file mode 100644
+index b8c6ceb14af455681a60d5ffba9f7a071bac7271..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 5610
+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
+D7U_|Z
+
+diff --git a/rga/__pycache__/ctx.cpython-314.pyc b/rga/__pycache__/ctx.cpython-314.pyc
+deleted file mode 100644
+index 5a65c5e6074192964fd00b8d8e42db5b145ff1cf..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 1152
+zcmb_b-EPw`6n4@!?HcHc#Qs3rJP?A4DMPFm1ECGj2Au?G>UCM<CT<p*#+B`eZdZ8_
+z9$>xOJM;w>O{{99T_AV>r0xN*vlXTZ&@N`lUyhG;e7<wem&b*hc_7y5M6p>^0r)Nt
+zqm?>0hTFmjK^1VY4XVnfQc<}&FKu-*RY~*oJouPi0M*nKC@W_%Jd=3R7d%?x$z1Sc
+ztJ)OcxoY-4DCGi~<dtRh_8CM$2a@_H%o%JW%8}FSGH7GyJw)xc=URxn#D^9MDDpXm
+zk1XOhTt}Rwe-YLZ!|*-v9kTv<5qfUR<v5@vqol;T6;O(OZi<J*G5?NO$lIc%vum9f
+zn|wqkfUJJ_L_i2?iBrOsyt%ZhVDZi$m#9VAyFndfFwD8@JFKfx85QSohhv`!imVHU
+zG9sSccwT$!CTvU*QX6fHcZ~LKoO|J+R^3LcR1PU4HX9cZf-iUbGfUCT(m~;PW{u{A
+z?^@|=lD=K1G9%4OkSXYx1j!@;O&B9OdVku8rj7m1@$|~|(@DC?cPQc9!~Z8G$&N@h
+z`*Y=Ju6(e4Jh%Q&Qt7LWSh+M}HFzU3RS?^Ob^u$1OL?{t6T(Aw%k^Exg&KwGggB9B
+z1zxWU10TZ%aizSW-RrgxrO3f0W3M3ForIY?;>EvJ80RnC7es0~26kIO2!803eSIO)
+z7Y^?|{i-h?rk9gyKa|GetZCZBGR-*C@DOXB>9Ft_)8-xy9K)09r&8!~%4#^VYS-i3
+z??%fsm!>Zi*&=q};Z-^zZspI;$^w3-6h#>T`vlCMfCt~SVsvZmNP8Kk2AT1wxN?+v
+W7ODe%BAQ%3(l^4~sirFBgyb&?CF`&N
+
+diff --git a/rga/__pycache__/db.cpython-314.pyc b/rga/__pycache__/db.cpython-314.pyc
+deleted file mode 100644
+index c29757242ee3b1e50921de3175075cfd84fea209..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 2313
+zcmbVNO>7fK6rS~t*K2R$KnwXH3El+d$D~A+NCl-76cR`*N=P?p0+qvR<DHnL&aOMV
+zhLA&LPAw-ma?G)ndhDUSLE+G&P2D=3rc$d`>NP3|q4v@@Yi|-qsf0S(oqaR&-kUdX
+zzwgaZyg7!TJwLebqpK1^zw<%R!gb-<Cm<A&hCFl)X+lcy1o(zhp-IsbC$WbUd|ph2
+zCnZnvWt@sk%ATA+3&QkkfxGQ*4_b(g2(_`NEJ!^_3ttOq(uq)gu1SluA+K4Jp^t0A
+z5tNLsc8)o=O;#+&Rxder))_yi5>K^kldKF+B||JaIx}{DYCJVH!4zL%EN2nhOA0JH
+z=HzmQ2bM5sn!fF?o~P8IEJSQDm2ytT$Pp&H9wm0xyPl~B=Z6!4UWE5qFN9Y_b7;C2
+zWkWyBHFh-(lBI=$LnXK+-lYP=SG0tmv%BqSDF%u4_mg+q{KtO(&k8r}<pZg4zda)i
+zZ(DWpoV@DEq;yl@{dh<d8%B|xqhV1K((yo7leOrHdfpRAQ;r}NrS}D^5;A)c>Oy%T
+zy#>_igTd<dSBuRGBXxKtP&fF=3uguHttMH5h29anktHOX7|u8*nFX*(1>5?#K$!U9
+z_$Z6b6!L`Lv|PZQ#5Hu6MNPva`VFT*nUb<SzD#Zr%DTCs?iQ?@mhP*pnubnn@a2&L
+zO^Q^3&{#AR0GnakSSG9QrZ^o`a{$aUmPb^xp!!Z!8)%cEgs6k2Q&`M7wyOe{T+gsQ
+zS3R3lPpN(GR8nE#f=j5&nn0IF=F^KQ?pEY33;Pb4Vk|9@jOWveHCfxSyOgJig~n2p
+z7Z4`qoGgpnGN^6YSs+`;Tx0@qxl+H%y3U_UPgtIA<nubs8tLFQ7l-q=S)ABzf!4zy
+zE>*#(8D4h-x*}S~(x;PmCabukj5{9me}15ZJ1TgXPfy*Ms^UZ$C)T9Ty%J7T@JOR}
+zUj?g;is1_GZ=7kW;A4E|@}0|7td_C5)?UF!H)R~YBCN}?d-7emDtDLV?ltAhtEI$=
+zult^Kl-|Dh-Ew7NsdOn@I(&V-FZq>LI<v4TqUhllNQmmf%RiL1=STn-8?tgwxvP{8
+z%#=QutIG3F<@tX$MZWU4+YSf(cJSm_FM8aojK{^t$6Cju;*)3?<V+ohpn?$3v0t5D
+zfKWu~t;#hgOz+g=y3lw{3Mx`QG~csVMS9~<O_%q1asJJ{7^;Q(VYL&bqk-<+jvAt2
+zpJiJW0a!NZvkcFo=`9uqmQa&gw&g(5#97?HIGo34G54(b(hkOjt<PRZ2>8|x;Jr!c
+z49NjBq2AA0%fu;omu6Na0M@X%xY`%o9hQB=v9h+Ym?NrDP))LIP-<jJoe47KNoCPx
+ze%0s&YB9Mc0(xU)#RFi1{~97|IEPCln<bQXfn74pL_joLD8%ys_AU_Kzm1p-Y&I4R
+zi1RS$x%}_-_p7Q(6MVafWdj$?MLGl{UttM^BHCzff6!j-7%F!RJv1xL7mF9xTMkxR
+z2g<DjKeP-MC)X1L9P#&0mT}i+NDNN^wp#D6{3xq0H)?2`0Kh8uVs~Rz`A}ItRO&qU
+zaI`94cq(7;AvXb#YlE%6QAQ>7NK!^mijVepjUE>t9S?(?Y+(^yH=T^Gvj{&YoQXy9
+zxBZm(e6OWze|>6rt1wYsd09M|hx|CyttBj)CEj~}&X}z0yng9A?F4no@#k~h&%+n!
+z8H`aaL-Ofm$1LQ?8TuB?aj?6mp#$0o!cVB@XB7Vv9sLCj!1JrrT$S3MN^KA1@1>ri
+f_**!B-&}jY5*{dq{*vOt72$brM3@lh2sro`G5qmm
+
+diff --git a/rga/__pycache__/errors.cpython-314.pyc b/rga/__pycache__/errors.cpython-314.pyc
+deleted file mode 100644
+index a6afe0b242e7df62bd14cbabbfeb753d9d3c50a3..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 3825
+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
+N`br$)KjmE}{{g*lfL{Or
+
+diff --git a/rga/__pycache__/http.cpython-314.pyc b/rga/__pycache__/http.cpython-314.pyc
+deleted file mode 100644
+index 7bdee2dcd963b6897c30fa088c11113ea63c341e..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 569
+zcmXw0&1w`u5U%;jW{hZtfVfJCEsN+7*(9I@L<A8rdWg%o<TN-;wmWMl<ILDy6B18*
+z^btJdkfZT6@&XcsV528}0Ace0R<An+RrPh%SAX>K)hlyAa&ax(a~*)+_R)wt1>;2m
+zBZvXvEyT`CXTwGJ7R2s#Kri+>5cwb5J%JK6t5N0>GpU4T8~uK-8#!iHi4V2VIA|JM
+z?~{7u#+<+i5*wRHuNm6}$ls>1vAa$STB#tJ`Huj$AZa!D!L;)3G{C9<A~8C!LK=DX
+z7A2mQs?zM$o7bCcn5nEl$xgqb609y*xxFip-8((mmnc|HCp=tTWm>YbV4~PBrDah<
+zYD$+i<26HZfFkPl>CBdvxhOF5mEFSxLxJh8E(<d!wJbDd#XuOJ%K;ME;o4rq%+m8m
+z$qR{TR#mAQW=W&(5UXx=X#DMxA1eDv_GTTC8Nr`m{yb=(1?^-1dvIs;^k;bU^V$(V
+z4?AaJ=hNCZfBDM-nK6-JGxE)Bn(}gxre<a*&-C78!AZ{(P?w3LE|D?8<M$=6bMZvY
+a)6=e}Lo$Co$8mnZ(l5Ai(ej-8lZt<H5`m8Z
+
+diff --git a/rga/__pycache__/rev.cpython-314.pyc b/rga/__pycache__/rev.cpython-314.pyc
+deleted file mode 100644
+index 3363ec6f6935df8a0e20f78bb562e7e5685fd5f5..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 1079
+zcmbVLPixdb6rV}5e~7JGYip_hhPJZ1xa=Mj#43WKv=uE9rKhFaX);}7vq?IWSyV*U
+zlZuKx?y<+Nr+x$>U!X;>5Cji?0k!q+o3vZ?>Vx+(Zzk{e-uu0o^N0IQ1hPAHbh)S@
+z^i4TE0Y8<UG5EBRg(5VMEj)v#wMaXQEbRn}bV~<oSjIRiW#ny)(5!66T^<mJ5gvD2
+zu5be%96_AG_v0=T71NyYZ8&Q(KZ?5~UL*EHx*{2gyEb<t$r&lqM}dsWq!~Ewl55il
+zK*~hOFyu@q#8QRaVZ^5`w?QK&Iq?dvA2H5@1|t!~LP8G|U_DSl1hWGl$}o!yRT{cg
+zNa;72SSXQ6A_}fYsH(zm#N9Fhk2CN%U@4G;%E|pGu$Q4`hx&rt4g5xM^9Cu}f#)$>
+z)kqeaETSoBi+Xg?W26~>Xfi@u%r-+$3KxnMB;<h&jYvTPNodI9bwQ*LSskE-a!wnp
+zVwP~CIg9rG6w;3YRtMdA2BwW_>83LGdc!){fxXOM&i>Lu7OvupFefD;nnQ)XC2|H4
+zI)!SveHTtFtvuTE5bDK@qj?0w))T$%I*HC%E5Uxr;HrScQ0*uACD(WAfzJ{hh5~J1
+zN2rV>IelxgHswZj8isY=ptS>KtxEVL$=Q-~xD~t){#F-LRKc{-m%RBt_d2(oAKA)}
+zbk3~}b<TXs7u(mrj-Gsb;nm9O;JenFE1SmH+5ngx2tog_mW7R!wYe1Se_69MOP>e!
+zs@O8D%q4{g0uLbzeB`*A4Of&uH6~oR;413_Xg(`L!FV)V(o>GOVmL8n=)lEQBy|z*
+zSD}a0zOg8qAwLGoBcP%P2HH2WFQ;BiZ5zW|#&9Rok*m+wvm1jObR)l6xcqTq(-{72
+zOr<EZrA(5m*PXzw*Av~29`EH;e5R;;K&}4d%U^{jCOvkI55a*Nl29}Mu49aUXc=t$
+T>O=VW&#Z>WcTJ3^aT@y@S@{Ho
+
+diff --git a/rga/__pycache__/security.cpython-314.pyc b/rga/__pycache__/security.cpython-314.pyc
+deleted file mode 100644
+index a38de3cdcf0d113c8d881f08cc073c264ecd771a..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 8260
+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
+
+diff --git a/rga/__pycache__/site.cpython-314.pyc b/rga/__pycache__/site.cpython-314.pyc
+deleted file mode 100644
+index 399e56a30060816df3d38afc96ca5f34176b8a0f..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 4153
+zcmbVPTWk~A89sCIEn_<uluec-WFQwX1n&~Uh6X3AkOZ71MBYhocH0E+#Gcp#<IB!v
+z$tD|N^(g^V6D<<yMQW&!2ybk)5~vp~EPd&lBSVu8NL{Jz1APKg715{uXY6spVzr{j
+znsd(l=luWq&zbN4{^NaaR~drx&+3Y^|F9zTSNviYd!e)OYXYG(;*g3?BaRp(RMKcE
+zl`>jdrB4$aIcV`)Rcj-fpaX8x#AX|)-0YjZ2`fi&G-v6c^AgqZM!Htc)<NYp-%!tP
+z>Ul}E><x7tT$$<b8*4KEx2Dt7^inFrxoVK=<lIoZxN@l7Tm{tSToqSYgCs(&;D{#V
+z*``TwIsrZ^u#w$-IIIbx#CEZgz()B=UKUl>KYDVA6%>_~g+xSSwS>Sbf(8?&lA^-$
+z8XLKPGtSF0HnHavH^ip2NlE-v6WD$1XM(JV$pjk_V5Xu7s^akudkCFA+B-6!Q*xBo
+z9jXvdNxUj3Gi72TB20T@YFyH-ipr~ESf|2@qLXJ7-I~{*sR+k-S@ml1h&L`Kyl0dd
+zS3If0BIc`IN=B33R3aKSA%t58JQxQXUmG|bhdN)zNwe2ckfqRg0c!|Vpks3grHFCB
+zeZB-t#G3+W1I(6}LN`d5_I4K}QCPnoo!E=eC>nQ}8e1%vh=`qN(~fDc0-Yi?(u*|m
+z*e>vm++v}WZzW=Ctg551>tXUlGd`RhU@b+q6}<wx=*0Q_NDxlp6jfNU4MwQ{vEnv!
+zZ<}q9GQEHOG=da(;VpVWHGwaUhCia&qeOI*81|Iuv?MC3&h(Cq42*`34Gs;A=w<nr
+z{y}a;CzFa!r+77{TSO%y$^fIJtO^m`hV`(3K9dv^x>Z!BL`m?_x&_ZxbRwb?Q#z4S
+z@Rw(y=sO0w#*d3?h)<<LfYWjFQAAbnrasr5Ap?*hLtowwYUS`K8K~0ev9sbzUC!B%
+z9{7u^W}bM=xH6p!otf^1?xo5#rtSe#x9+U`y7hNe-)#TQ_Pf2mZFtarJXh^sZ9l&9
+z;g!j&(Z%RhX;E4}@Ta%-fNZte|Iq2bF!0QR+_lfFsJ0=;v@dFxcU~uN*sj@bxUaca
+zK3!uEWP0a&7qwNUJxjO0d`_Xa28owC)2>v3Pxp51>8r4RTerKfn!azdLj6j3VBi2e
+z>5ck)c))AE1d8EdN)XzKItnikDi%|2${=LkH$ui{jsyvgFadXj2oV~oQK3y6WDo^#
+zcz&-0$x>luu42Ne5pg8`nPlCFPV}0v4Qzq4Y24K3s5bn~3Z)6LXdfy<6ZTw>L;zs}
+zYBYW)&LVV#YCt04p|vC^4a8HjASP5`O^ppFp_2e21eWU?8F}Y}k$1#6(4hiE3T%}C
+zV!XeMdzcjC$%r^5hJoCG7rT4dFdvQyY=Zwxi~<R2GSIM=VEF{A@Ck*LMFo_+Iw?;M
+zcMU(md3e}k(`_+ciAmz5PAf6~fPp@pPNoDvww8*39i5g1KB7Bf!gNFgPgD=36EV3K
+z^mTG7reG=rl*?~pfh&*X0$IzgAgh5#8HXy3{$?-FI4?Lay3@UnU2p&7G{D(ad3opM
+z(agl9iKWSPrz_)M@L%SxjxCOT`SAm1;|mJ8>lP-SK~w+KieUW6!jX&JOWPhY4OzP3
+z1)#VtGciB$Zw1rlZML_|cCU*$$}q1W5)&@=a^sTW#U^2!UvQJSy#%mQv23O9K#{hK
+z!zHmcUL<f1wvGwUT*bth*+R-B!i7X(*u;c!5T1=spxOm!NdvtfYc?VPB>7S*iUP&R
+zF=wGIWIv747Qixm3rx-&YC?x7k&rO}Jd}(xg^c+|w?_pvu8MKNL+YgWUE>QYIA&W5
+zAJ^fF3JGC4CHLs8#4Bnj4?rQ}^-0MvFDX6V;*4FOr{L-d>>}Ijzt?i-!|U9Qv1?;%
+zEr(WH4&CC{S`KGh4&QHiX%OX)+q{Iwnuni#bl_xQsCRTgCnKs(8z6K|$w|XGNapdB
+zPR03Y4<T3MRqzp-@O#BAxgC$-DeppsskHXu@GoLZKYZxiogOGK=^DeXGVJwjtJud}
+zvp=`fpJN8I^xy{Qpx3^SfuoNMb3t_4*R}-}X3R%GRu5m^376M)vI%-H51(V9fE;-0
+zwD0g0gd$+C9&yx3f}@?N9TJwu^27%dXB==f0yY35n6a^NJ<%W%2}MUY0X4cUKc*Oa
+zZ_S6ELySm5NEN14xeE-mz@r?7Dvj2g_pMCc7`i?*AD#dBvY2JqEG^xsxqI~Y4R^}#
+zp34R&vY$*o2u}V{$;QrPhtFo;lVF03p%~ucH^MAz?EhDA<Y}}SN1O4(!Jaz{Iwkp;
+zEQM7wLQ>TC8TcbAP~?7Cy-+wRh|DZda-1G7W&zW-IX^`OOWU+;M(&o2QeiJ}QE{59
+zm-@Q_mn*8&Uk(nL(QdYZ5?312N6xx6lceaej&Y1|qnL9J0!IFOh8g;KA-~vWESfsC
+z|1bc?E+oQ`EfUe;8TagL;MCEf!M+gOu;=DxEVHvgXza7IgZ)DTb90azDqzK74<obC
+z%KLG(3o6|v3vj&-3kIzlAd`3C!A3l2HC7PhCM>~$=dtKz#{E4U(qu_@8t^ROR>tVm
+zY2$iM3o0K~FoU(W7V`)*sfkh~q{IYClKZhWc$7t`AdDTZOR?peHHYV+!?VJzmse)a
+zEu6df`8*BjqHOPXOnJt);LFzTS=pOo4y`fWt4#Nu=pW|ppU*L4>HhWn_)^*R!4)aj
+zd?d&C(*2K_s*LY~Z;AdT^HXN|c&@fB$LwEYI#-#_9P@)aO%ItKL-Weqm*=xgYnE<(
+z!N6MJLq7HVtnz4&<=Y;n&+YIKVjIMVr&70tLXl)R6w>XO!Z5SSa5qKyL&LnQTOq=y
+z#Hfr>W{|Lq(UCuLeB+QY=nPWKpE*9){K4Zhk#Tq%VVY+EyAKE%{!aDCei#5Bkn#;w
+zPbq>R{*2^DsQM9dKSGYbquTEZ*GM?1C3;C%{?RSi@cU`|y1OD1U5I9+1!<{cxpw7H
+z&VArk`|ZxJI&b^F^4+EH#<GFY+`&^>S1?^xIQh&M3tuetFYj6LXW#SZ$_HN)-%94n
+vkG(EElPm9iY9Y(}h&1!O%t9P|USTD6Jg*{&4~XYw1Q93xWw#Q$jSc<>)i)x+
+
+diff --git a/rga/__pycache__/throttle.cpython-314.pyc b/rga/__pycache__/throttle.cpython-314.pyc
+deleted file mode 100644
+index 1d8b07ca8a56beded0b60a368e87eb06b118c89d..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 3113
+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
+WrR{ozoBx4Yc4CKd*ERwcSpOS^_i8x+
+
+diff --git a/rga/__pycache__/validation.cpython-314.pyc b/rga/__pycache__/validation.cpython-314.pyc
+deleted file mode 100644
+index 7db01848de4dbe6c12420fa8715bc347da1707dd..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 5885
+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
+P#Z1)P-=ZgMDzAS7iUha^
+
+diff --git a/rga/routes/__pycache__/__init__.cpython-314.pyc b/rga/routes/__pycache__/__init__.cpython-314.pyc
+deleted file mode 100644
+index b60387ff5a45fed3de3e244f3c17f8f3fb993e58..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 637
+zcmYL`!AiqG5Qb-ywn>}X7O_<?ttg5?@S-3{^`=$?ksdq+Lu!Kt(>83jg0~)h1P>m)
+z2p;u8L{M4qq!({OeE?^-n>u7C-~O|iotdl@CUSuGTP|HZ5r9vzNla5PY#<Eagfz)M
+zGzimbBi4~qiqps$#RjseIE$RCK~tLsW;OK%uv6c757>ljt>{!>Vrc{&*Dypk04LGG
+zNeTfcm55GeOlCrB=@RTt0Yu~&j;uuee;<=|bzcn*DgariLKCnga%g9`5eLk7TM;+B
+zK06m+dhJfol~Nd7j$&<(c|w__{#g(+pSrEE??*J~GF#)i7e!R`5Q~zR=D5AH>Ffo}
+zMct)mo-<y(KJ#P8b%QQO-PP!d7snZ?4AKcqA$p4!(GB3MSh+RsW*#;k_g)J1Ywg{%
+z-puN=S-qjJ=KN5H;?@uk!l9k#`BCL6ktm27=(r_YQ?i&Kw`4;~$x21`suXcQx8!7$
+wBL0#r?H*`Ba9$iS>z!V^ANt$0j9W3~coyA{P6+vc<qudIKff8BEXYs)06BM$i2wiq
+
+diff --git a/rga/routes/__pycache__/admin_routes.cpython-314.pyc b/rga/routes/__pycache__/admin_routes.cpython-314.pyc
+deleted file mode 100644
+index 04b969992bce8e2fcd90d8d446059a4836691f67..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 7224
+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
+axrH)^-XayyC>yC%g~P_@4C!m0+y4SLqIrn`
+
+diff --git a/rga/routes/__pycache__/auth_routes.cpython-314.pyc b/rga/routes/__pycache__/auth_routes.cpython-314.pyc
+deleted file mode 100644
+index 68610b6dd6019f5f20530b9aa48b28e43ad4dcc2..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 6351
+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
+M_WqNHzl6#B3+i|6egFUf
+
+diff --git a/rga/routes/__pycache__/data_routes.cpython-314.pyc b/rga/routes/__pycache__/data_routes.cpython-314.pyc
+deleted file mode 100644
+index 354dc532323f786c4b6745022ab660a8c3f73f53..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 12992
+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
+
+diff --git a/rga/routes/__pycache__/live_routes.cpython-314.pyc b/rga/routes/__pycache__/live_routes.cpython-314.pyc
+deleted file mode 100644
+index a61746a13f78434e8011d7fab631498b072f3bec..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 1230
+zcmY*X&u<$=6n^{5YbUW23T>ha+NmN4PJ$z76d|kP07|<-B3MgRad5gC?5VSKy}QiJ
+znv`BbFAd@n0TM|31(uL{?cEoS1y=%ADF~t7(}q8QH*2pIR+^dby?OJ^&iB2QN_h(K
+z`}geJ?O%0(e^iiv<`|qDBG?BPB-{j7+tM6e>W(1|$CRdHN$Voq)Lnh6;Mmg6u(4Hi
+zO0tAlbIq+OXIf5QgdP17xYo|hI^Lr`S>7o(UK!!jvs+l#M)6L`wdY}dyqT|Z)-5hV
+zwUk7-ah-KzLHMB00#YX;3fr{9NHFMk7$@z7gtX^(sALHzuZKx@(B~0pGj*Wn3qK0U
+z3K{ezm6#Ny6@?+&!>k~2geQU}+V1+HFC@<>s<o<_mfj5#7IQz8sr@Nl=-;}N+MIos
+zFo7Atgrco#slizf7wdB>Te}F#F=v8>E#|eUq^TMBJ@&=S8jbz6)-DY@Otem`U|@j5
+zJoys=imx>%yN$7clLUfG6Pebu7@E0t&?ua)8ez0S&n0$^w?77GzXk9zG>ds{BWsF0
+z8m$fc|FMc(bHZa~Je7>6oLA<S-N4G%Fxi~VcWyv_60IyGdzjy5B<4{Np%f&hf&`R|
+z)g(-kkfA-@SdR7(b{R=9Nn6tI`Et-#Zi^&l9F5KF?nORFhE~FTd8fAhq33R1bvHk9
+z6dO(CZf)dDjVp;#6R&2el^LEEbFWhE&1!K}U?UM{q2!h-H#$smrE+Rg-Vt0$$CYQw
+z`6!V>wJ=FnH|x!7zVv7ud%Q!NlYu2nG*u6HJj1mZ+i2Vf{3Sd*jYBkW+K1yJ%)Id3
+z;`b}xtbF^%qbaig-jQ9ofA`+q!;PVR{)f(E`_-S89<26Pe_O8qvRr>yA1+`0dGYb`
+z2S?|Zeq1{+4&MK2_GtRd;pMNdJTm7`kQ276bE)ll?WpB>sdX!$;x<=pmAxT**yx=w
+zR!0fORR^RqnMC8i&fc9CJujqPhD`b=F`rX3>IHq^XBB=?9V=exM(reE@9+y4Ds_Z|
+z)3Kpx+8>bo1sg-ycnW8pz`_$)`rE1;^bYri7TMR23!t0#&wY9Bpfc3vf7c4nbW2+}
+PF+jJ~wD8=-FuUnLinu1Q
+
+diff --git a/rga/routes/__pycache__/site_routes.cpython-314.pyc b/rga/routes/__pycache__/site_routes.cpython-314.pyc
+deleted file mode 100644
+index 44efa1dc91ccda5eb85441818cde3cf50eb5baf7..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 2854
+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
+HBF6s!=LBD|
+
+-- 
+2.43.0
+
