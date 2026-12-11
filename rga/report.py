@@ -315,7 +315,7 @@ def _heat(v, mx):
 
 def matrice(a, cols, getter, head_label, styles, width):
     """Tableau délégation x période, cases colorées selon le volume, avec totaux. `cols` : clés de période ; `getter(serie, clé)`."""
-    cell, head, mid = styles["cell"], styles["head"], styles["mid"]
+    cell, head = styles["cell"], styles["head"]
     rows = [[Paragraph("Délégation", head)] + [Paragraph(head_label(c), head) for c in cols] + [Paragraph("Total", head)]]
     vals = {g: [getter(a["par"][g], c) for c in cols] for g in a["noms"]}
     mx = max((v for r in vals.values() for v in r), default=0)

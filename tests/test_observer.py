@@ -114,7 +114,9 @@ class ConnexionTests(ObservateurBase):
 class LectureSeuleTests(ObservateurBase):
     def test_tableau_de_bord_complet(self):
         admin, obs = self.c.get("/api/data").get_json(), self.obs.get("/api/data").get_json()
-        self.assertEqual(obs, admin)                                             # mêmes données que l'administrateur
+        for s in admin["ref"]["supervisors"]:                                    # seules différences : e-mail et téléphone des superviseurs
+            s.pop("email", None), s.pop("gsm", None)
+        self.assertEqual(obs, admin)                                             # pour le reste, mêmes données que l'administrateur
         self.assertEqual(len(obs["ref"]["supervisors"]), 2)                      # tous les superviseurs, pas un périmètre
 
     def test_cartographie_et_sondage(self):

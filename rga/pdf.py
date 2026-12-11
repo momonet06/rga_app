@@ -1,5 +1,4 @@
 """PDF des notes mensuelles (ReportLab). Polices PDF standard : seuls les caractères Latin (accents français compris) sont rendus."""
-import datetime as dt
 import io
 import os
 from xml.sax.saxutils import escape

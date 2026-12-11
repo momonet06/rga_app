@@ -1,4 +1,5 @@
 """Configuration : variables d'environnement (prioritaires) + fichier .env optionnel."""
+import datetime as dt
 import os
 import re
 
@@ -29,6 +30,14 @@ def read_dotenv(path):
     return values
 
 
+def _date(value, default):
+    """Date AAAA-MM-JJ ; valeur absente ou invalide : `default`."""
+    try:
+        return dt.date.fromisoformat(str(value).strip())
+    except ValueError:
+        return default
+
+
 def _int(value, default, minimum=1):
     try:
         return max(minimum, int(value))
@@ -56,6 +65,8 @@ class Settings:
         # Sécurité de session
         self.idle_seconds = _int(g("SESSION_IDLE_SECONDS"), 300)            # 5 min d'inactivité
         self.max_session_seconds = _int(g("SESSION_MAX_SECONDS"), 8 * 3600)  # durée absolue maximale
+        # Premier jour de campagne : une saisie de suivi ne peut pas être antérieure (ni postérieure à aujourd'hui, heure de Tunis)
+        self.suivi_min_date = _date(g("SUIVI_MIN_DATE"), dt.date(2026, 1, 1))
         # Coordonnées du créateur affichées à l'administrateur (jamais dans le code public)
         self.owner_name = g("OWNER_NAME", "Jhinaoui Med")
         self.owner_phone = g("OWNER_PHONE", "")

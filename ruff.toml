@@ -1,0 +1,8 @@
+# Règles volontairement sobres : erreurs de syntaxe et pyflakes (imports/variables inutilisés, noms non définis).
+# Le style (longueur de ligne, etc.) n'est pas imposé : le code existant utilise de longues lignes commentées.
+line-length = 140
+[lint]
+select = ["E4", "E7", "E9", "F"]
+
+[lint.per-file-ignores]
+"scripts/migrate_to_mongo.py" = ["E401", "E402", "E701", "E702"]   # script ponctuel d'import, style compact assumé

@@ -1,6 +1,9 @@
 """Connexion MongoDB et index."""
 import logging
+import threading
+import time
 
+from flask import request
 from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.collation import Collation
 from pymongo.errors import PyMongoError
@@ -33,11 +36,39 @@ def ensure_indexes(db):
         log.warning("Index d'unicite du suivi non cree (doublons existants ?) : %s", e)
 
 
+INDEX_RETRY_SECONDS = 60   # délai entre deux tentatives tant que les index n'ont pas pu être créés
+
+
+def try_indexes(app):
+    """Crée les index si ce n'est pas encore fait (sans effet ensuite). Un échec est réessayé au plus toutes les INDEX_RETRY_SECONDS.
+
+    Avant, la création n'était tentée qu'au démarrage : si MongoDB était injoignable à ce moment-là (redémarrage d'Atlas, réseau),
+    l'index d'unicité du suivi — le filet contre les saisies simultanées en double — restait absent jusqu'au prochain redémarrage.
+    """
+    st = app.extensions["rga.indexes"]
+    if st["ok"]:
+        return
+    now = time.monotonic()
+    if now < st["next"] or not st["lock"].acquire(blocking=False):
+        return
+    try:
+        ensure_indexes(app.extensions["rga.db"])
+        st["ok"] = True
+    except PyMongoError as e:
+        st["next"] = now + INDEX_RETRY_SECONDS
+        app.logger.warning("Index MongoDB non créés, nouvelle tentative dans %d s : %s", INDEX_RETRY_SECONDS, e)
+    finally:
+        st["lock"].release()
+
+
 def init_db(app, settings):
     client = MongoClient(settings.mongo_uri, serverSelectionTimeoutMS=5000)
-    database = client[settings.mongo_db]
-    app.extensions["rga.db"] = database
-    try:
-        ensure_indexes(database)
-    except PyMongoError as e:
-        app.logger.warning("Base de donnée injoignable au demarrage : %s", e)
+    app.extensions["rga.db"] = client[settings.mongo_db]
+    app.extensions["rga.indexes"] = {"ok": False, "next": 0.0, "lock": threading.Lock()}
+    try_indexes(app)
+
+    @app.before_request
+    def retry_indexes():
+        # seulement pour l'API (jamais pour /healthz ni les fichiers statiques : un blocage de quelques secondes y serait pénalisant)
+        if request.path.startswith("/api/"):
+            try_indexes(app)

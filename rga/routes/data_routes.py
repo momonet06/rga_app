@@ -13,7 +13,7 @@ from ..auth import auth, mine
 from ..ctx import db
 from ..exc import ValidationError
 from ..http import body
-from ..validation import DUP_MSG, SHEETS, check_suivi, check_unique_suivi, clean, to_doc, validate_suivi_lines
+from ..validation import DUP_MSG, SHEETS, check_affectation, check_suivi, check_unique_suivi, clean, to_doc, validate_suivi_lines
 
 MAX_MULTI = 50   # enquêteurs maximum par saisie groupée
 MAX_ZDA = 200    # ZDA maximum par affectation groupée
@@ -68,8 +68,10 @@ def guard(name, rid=None):
 def data():
     version = rev.current()   # lu AVANT les données : une écriture survenue entre-temps sera détectée au sondage suivant
     cache = current_app.extensions["rga.data_cache"]
-    # clé = révision + périmètre : l'administrateur et l'observateur voient tout, chaque superviseur seulement ses données
-    key = (version, "tout" if session.get("role") in ("admin", "observateur") else "sup:" + str(session.get("sup")))
+    # clé = révision + périmètre : l'administrateur voit tout, l'observateur voit tout SAUF les coordonnées des superviseurs
+    # (donc une clé à part : jamais la réponse de l'un servie à l'autre), chaque superviseur seulement ses données
+    role = session.get("role")
+    key = (version, {"admin": "tout", "observateur": "obs"}.get(role) or "sup:" + str(session.get("sup")))
     hit = cache.get(key)
     if hit is None:
         hit = current_app.json.dumps(build_data(version)).encode("utf-8")
@@ -78,16 +80,22 @@ def data():
 
 
 def build_data(version):
-    ref, aff, suivi = read_ref(), read_rows("affectation"), read_rows("suivi")
-    if session.get("role") == "superviseur":      # le superviseur ne voit que son périmètre
+    ref = read_ref()
+    if session.get("role") != "superviseur":
+        aff, suivi = read_rows("affectation"), read_rows("suivi")
+        if session.get("role") == "observateur":   # lecture seule : pas besoin des coordonnées personnelles des superviseurs
+            ref["supervisors"] = [{"code": x["code"], "nom": x["nom"]} for x in ref["supervisors"]]
+    else:                                          # le superviseur ne voit que son périmètre, lu directement dans MongoDB
         nom, code = session["name"], session["sup"]
         # Nombre total de ZDA par délégation, calculé AVANT le filtrage : le tableau de bord affiche « ZDA couvertes » sur le total
         # de la délégation, pas sur les seules ZDA du superviseur. Seuls des compteurs sortent d'ici, jamais les ZDA des autres.
         deleg_de = {x["code"]: x["deleg"] for x in ref["sectors"]}
         par_deleg = Counter(deleg_de.get(x["sect"]) for x in ref["zda"])
-        aff = [x for x in aff if x["Supervisor"] == nom]
+        # Avant : toutes les lignes de `affectation` et de `suivi` étaient lues puis filtrées en Python, pour CHAQUE superviseur
+        # après chaque écriture (N superviseurs = N lectures complètes). Maintenant chacun ne lit que ses lignes (index Supervisor / ZDA).
+        aff = read_rows("affectation", {"Supervisor": nom})
         z = {x["ZDA"] for x in aff}
-        suivi = [x for x in suivi if x["ZDA"] in z]
+        suivi = read_rows("suivi", {"ZDA": {"$in": list(z)}})
         ref["zda"] = [x for x in ref["zda"] if x["code"] in z]
         sc = {x["sect"] for x in ref["zda"]}
         ref["sectors"] = [x for x in ref["sectors"] if x["code"] in sc]
@@ -141,7 +149,7 @@ def add_affectation_multi():
     zs = d.get("zda")
     if not isinstance(zs, list) or not 1 <= len(zs) <= MAX_ZDA:
         raise ValidationError(f"Sélectionnez entre 1 et {MAX_ZDA} ZDA")
-    docs, vus = [], set()
+    docs, vus, memo = [], set(), {}
     for z in zs:
         try:
             vals = clean("affectation", {"Jour": d.get("Jour"), "Delegation": d.get("Delegation"), "Secteur": d.get("Secteur"),
@@ -150,8 +158,7 @@ def add_affectation_multi():
             raise ValidationError(f"ZDA {z} : {e}")
         if vals[3] in vus:
             raise ValidationError(f"ZDA {vals[3]} en double")
-        if not db.zda.count_documents({"code": vals[3]}, limit=1):
-            raise ValidationError(f"ZDA {vals[3]} inconnue")
+        check_affectation(vals, memo)   # ZDA du référentiel, délégation de cette ZDA, superviseur existant
         vus.add(vals[3])
         docs.append(to_doc("affectation", vals))
     db.affectation.insert_many(docs)
@@ -169,6 +176,8 @@ def add(name):
     if name == "suivi":
         check_suivi(vals, mine())
         check_unique_suivi(vals)
+    else:
+        check_affectation(vals)
     try:
         res = db[name].insert_one(to_doc(name, vals))
     except DuplicateKeyError:   # saisie concurrente (index unique du suivi)
@@ -188,6 +197,8 @@ def edit(name, rid):
     if name == "suivi":
         check_suivi(vals, mine())
         check_unique_suivi(vals, exclude=oid)   # la ligne modifiée ne compte pas comme doublon d'elle-même
+    else:
+        check_affectation(vals)
     try:
         matched = db[name].update_one({"_id": oid}, {"$set": to_doc(name, vals)}).matched_count
     except DuplicateKeyError:

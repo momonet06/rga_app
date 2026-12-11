@@ -24,6 +24,7 @@ from rga.config import Settings, read_dotenv
 
 ENV = {"DEV": "1", "APP_PASSWORD": "motdepasse-admin-12", "SECRET_KEY": "k" * 40, "PUBLIC_URL": "https://exemple.test"}
 JSON = {"Content-Type": "application/json"}
+NOW_TEST = 1_794_744_000.0   # 15/11/2026 12:00 UTC : horloge réaliste (les dates de saisie ne peuvent pas être dans le futur)
 
 
 def seed(db):
@@ -46,7 +47,7 @@ class Base(unittest.TestCase):
     env = ENV
 
     def setUp(self):
-        self.t = 1_000_000.0
+        self.t = NOW_TEST
         p = mock.patch.object(clock, "now", lambda: self.t)
         p.start()
         self.addCleanup(p.stop)
@@ -723,7 +724,7 @@ class SeoAndHeadersTests(Base):
 
 class ProductionTests(unittest.TestCase):
     def setUp(self):
-        mock.patch.object(clock, "now", lambda: 1_000_000.0).start()
+        mock.patch.object(clock, "now", lambda: NOW_TEST).start()
         self.addCleanup(mock.patch.stopall)
         self.app = create_app(dict(ENV, DEV="", MONGO_URI="mongodb://x"), dotenv=False)
         self.c = self.app.test_client()

@@ -41,7 +41,7 @@ def report_pdf():
     now = dt.datetime.fromtimestamp(clock.now(), TUNIS)
 
     rows = []
-    for r in db.suivi.find({}):
+    for r in db.suivi.find({}, {"date_jour": 1, "Delegation": 1, "nbre_Entretien": 1}):
         d = _day(r.get("date_jour"))
         if d is not None and isinstance(r.get("nbre_Entretien"), (int, float)) and r.get("Delegation"):
             rows.append((d, str(r["Delegation"]), int(r["nbre_Entretien"])))
@@ -50,7 +50,7 @@ def report_pdf():
     noms = {d["code"]: d["nom"] for d in db.delegations.find({})}
     deleg_du_secteur = {s["code"]: noms.get(s.get("deleg")) for s in db.sectors.find({})}
     prevus = {}
-    for z in db.zda.find({}):
+    for z in db.zda.find({}, {"sect": 1, "expl": 1}):
         g = deleg_du_secteur.get(z.get("sect"))
         if g:
             prevus[g] = prevus.get(g, 0) + (int(z.get("expl") or 0))

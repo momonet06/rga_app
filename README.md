@@ -14,7 +14,8 @@ rga/
   auth.py               sessions, décorateurs @auth / @admin, expiration par inactivité
   security.py           HTTPS, CSRF, en-têtes (CSP stricte), cache, compression gzip
   throttle.py           limiteur de tentatives de connexion
-  validation.py         validation des lignes suivi / affectation
+  validation.py         validation des lignes suivi / affectation (dates, délégation de la ZDA, affectations)
+  integrity.py          contrôle d'intégrité des données existantes (lecture seule, `scripts/check_integrity.py`)
   notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
   pdf.py                PDF des notes (ReportLab)
   report.py             rapport PDF d'avancement par délégation (calculs jour/semaine/mois + graphiques ReportLab)
@@ -30,7 +31,7 @@ static/
   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
-tests/                  184 tests (python -m unittest discover -s tests -t .)
+tests/                  229 tests, sans MongoDB ni réseau (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
 
@@ -40,7 +41,7 @@ render.yaml             blueprint Render (optionnel)
 pip install -r requirements.txt
 cp .env.example .env          # puis renseigner APP_PASSWORD, MONGO_URI… et décommenter DEV=1
 python app.py                 # http://127.0.0.1:5000
-python -m unittest discover -s tests -t .
+python -m unittest discover -s tests -t .   # aucune connexion MongoDB : base factice en mémoire (RGA_TEST_REAL_MONGO=1 pour un vrai MongoDB jetable)
 ```
 
 ## Variables d'environnement
@@ -54,6 +55,7 @@ python -m unittest discover -s tests -t .
 | `PUBLIC_URL` | URL publique : canonical, Open Graph, `robots.txt`, `sitemap.xml` |
 | `SESSION_IDLE_SECONDS` | expiration par inactivité, défaut **300 (5 min)** |
 | `SESSION_MAX_SECONDS` | durée absolue maximale d'une session, défaut 28800 (8 h) |
+| `SUIVI_MIN_DATE` | premier jour de campagne (AAAA-MM-JJ, défaut `2026-01-01`) : une saisie de suivi ne peut être ni antérieure, ni postérieure à aujourd'hui (heure de Tunis) |
 | `OWNER_NAME`, `OWNER_PHONE` | coordonnées affichées **uniquement à l'administrateur connecté** |
 
 Par défaut (sans `DEV=1`), l'application se comporte comme en production : elle refuse de démarrer sans `APP_PASSWORD` (12 caractères minimum), `SECRET_KEY` (32 minimum) et `MONGO_URI`. Pour le développement local, définir `DEV=1` (cookie non `Secure`, mot de passe par défaut toléré).
@@ -65,6 +67,26 @@ Par défaut (sans `DEV=1`), l'application se comporte comme en production : elle
   (un seul worker : le limiteur de tentatives de connexion est en mémoire)
 - Health check : `/healthz`
 - `runtime.txt` n'est pas lu par Render : la version de Python est fixée par la variable `PYTHON_VERSION` (voir `render.yaml`, ou le tableau de bord pour un service créé à la main).
+
+## Contrôles de cohérence des saisies
+
+Appliqués par le serveur (jamais seulement par l'interface), à l'ajout comme à la modification :
+
+- **Date du suivi** : pas dans le futur (heure de Tunis) et pas avant `SUIVI_MIN_DATE`. Une faute de frappe (2062 au lieu de 2026) décalait toute la fenêtre du rapport PDF.
+- **Délégation du suivi** : doit être celle de la ZDA d'après le référentiel (ZDA → secteur → délégation). Sinon on pouvait créditer des entretiens à une autre délégation. Référentiel incomplet : pas de blocage.
+- **Affectation** : ZDA présente au référentiel, délégation de cette ZDA, superviseur existant (les mêmes règles valent pour l'affectation multiple).
+
+Avant de déployer ces contrôles sur une base existante, mesurer ce qu'ils refuseraient dans les données déjà saisies (lecture seule, ne modifie rien) :
+
+```bash
+python scripts/check_integrity.py     # MONGO_URI / MONGO_DB dans l'environnement ou dans .env
+```
+
+## Journal des connexions
+
+`login_ok`, `login_echec` et `login_bloque` sont écrits dans les journaux (niveau INFO/WARNING) avec l'adresse IP et le code du compte. Le mot de passe n'est jamais écrit ;
+un identifiant qui n'a pas la forme d'un code (S01, O02, admin) est remplacé par `?` (un mot de passe tapé dans le mauvais champ ne doit pas finir dans les journaux).
+Les adresses IP étant des données personnelles, limiter la durée de conservation des journaux de l'hébergeur.
 
 ## Expiration de session (5 minutes)
 

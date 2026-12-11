@@ -136,11 +136,11 @@ def export():
     from openpyxl import Workbook
     wb = Workbook()
     wb.remove(wb.active)
-    for name, cfg in SHEETS.items():
+    for name, sheet in SHEETS.items():
         ws = wb.create_sheet(name)
-        ws.append(cfg["cols"])
+        ws.append(sheet["cols"])
         for r in db[name].find().sort("_id", ASCENDING):
-            ws.append([r.get(c) for c in cfg["cols"]])
+            ws.append([r.get(c) for c in sheet["cols"]])
             ws.cell(ws.max_row, 1).number_format = "dd/mm/yyyy"
             _as_text(ws)
     for name, rows in read_ref().items():

@@ -1,5 +1,7 @@
 """Connexion, déconnexion, état de session, maintien d'activité, changement de mot de passe."""
-from flask import Blueprint, jsonify, request, session
+import re
+
+from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..auth import auth, begin_session, fingerprint, get_user, mark_presence, session_payload, set_user_hash
@@ -10,6 +12,15 @@ from ..http import body
 bp = Blueprint("auth", __name__)
 
 DUMMY = generate_password_hash("x")   # hash factice : temps de réponse identique si l'identifiant n'existe pas
+
+
+_CODE = re.compile(r"[A-Za-z]{1,2}\d{1,3}")   # S01, O02, E12…
+
+
+def who(ident):
+    """Identifiant à écrire dans les journaux : seulement un code de compte (ou l'administrateur), sinon « ? ».
+    Un mot de passe tapé par erreur dans le champ identifiant ne doit pas finir dans les journaux."""
+    return ident.lower() if ident.lower() == cfg.admin_login or _CODE.fullmatch(ident) else "?"
 
 
 def too_many(wait):
@@ -32,6 +43,7 @@ def login():
     k_pair, k_acct, k_ip = ("login", ip, ident.lower()), ("acct", ident.lower()), ("ip", ip)
     wait = throttle.retry_after(k_pair, k_acct, k_ip)
     if wait > 0:
+        current_app.logger.info("login_bloque ip=%s compte=%s attente=%ds", ip, who(ident), int(wait) + 1)
         return too_many(wait)
     ok, role, name, sup, pw_hash, must, uid = False, None, None, None, None, False, None
     if ident.lower() == cfg.admin_login:
@@ -54,7 +66,9 @@ def login():
         begin_session(role, name, sup, pw_hash, must, uid)
         if sup:
             mark_presence(sup, login=True)
+        current_app.logger.info("login_ok ip=%s compte=%s role=%s", ip, who(ident), role)
         return jsonify(session_payload())
+    current_app.logger.warning("login_echec ip=%s compte=%s", ip, who(ident))   # sans cette trace, une attaque par force brute reste invisible
     throttle.fail(k_pair)
     throttle.fail(k_acct, ACCOUNT_MAX_FAILS)
     throttle.fail(k_ip, IP_MAX_FAILS)
