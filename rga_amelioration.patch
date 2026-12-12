@@ -1,0 +1,2255 @@
+From 575f50c64755473be4877aa9cd7c4118caf0a669 Mon Sep 17 00:00:00 2001
+From: Audit <audit@example.invalid>
+Date: Sat, 12 Dec 2026 13:18:14 +0000
+Subject: [PATCH 1/4] =?UTF-8?q?Index=20d'unicit=C3=A9=20du=20suivi=20:=20u?=
+ =?UTF-8?q?ne=20coupure=20r=C3=A9seau=20n'est=20plus=20aval=C3=A9e,=20la?=
+ =?UTF-8?q?=20cr=C3=A9ation=20des=20index=20est=20r=C3=A9essay=C3=A9e?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ensure_indexes attrapait toute PyMongoError autour de l'index d'unicité du suivi. Si MongoDB tombait juste avant (les index précédents déjà créés),
+l'erreur était ignorée, la création marquée réussie et jamais réessayée : l'index qui protège des saisies simultanées en double restait absent
+jusqu'au prochain redémarrage. Seule l'impossibilité « doublons existants » est maintenant tolérée (journalisée) ; ConnectionFailure remonte
+et try_indexes réessaie (toutes les 60 s, à la prochaine requête /api/).
+Tests : coupure réseau (remonte) / doublons existants (toléré et journalisé).
+---
+ rga/db.py               |  4 +++-
+ tests/fakes.py          |  2 ++
+ tests/test_hardening.py | 32 ++++++++++++++++++++++++++++++++
+ 3 files changed, 37 insertions(+), 1 deletion(-)
+
+diff --git a/rga/db.py b/rga/db.py
+index 33d885a..c15b2e3 100644
+--- a/rga/db.py
++++ b/rga/db.py
+@@ -6,7 +6,7 @@ import time
+ from flask import request
+ from pymongo import ASCENDING, DESCENDING, MongoClient
+ from pymongo.collation import Collation
+-from pymongo.errors import PyMongoError
++from pymongo.errors import ConnectionFailure, PyMongoError
+ 
+ log = logging.getLogger(__name__)
+ 
+@@ -32,6 +32,8 @@ def ensure_indexes(db):
+     try:
+         db.suivi.create_index([("date_jour", ASCENDING), ("ZDA", ASCENDING), ("Interviewer", ASCENDING)],
+                               unique=True, collation=CI, name="uniq_suivi_date_zda_enqueteur")
++    except ConnectionFailure:
++        raise   # coupure réseau : pas une question de doublons, l'index sera recréé à la prochaine tentative (try_indexes)
+     except PyMongoError as e:
+         log.warning("Index d'unicite du suivi non cree (doublons existants ?) : %s", e)
+ 
+diff --git a/tests/fakes.py b/tests/fakes.py
+index a750ce9..3d15840 100644
+--- a/tests/fakes.py
++++ b/tests/fakes.py
+@@ -157,6 +157,8 @@ def install():
+     err = types.ModuleType("pymongo.errors")
+     err.PyMongoError = type("PyMongoError", (Exception,), {})
+     err.DuplicateKeyError = type("DuplicateKeyError", (err.PyMongoError,), {})
++    err.ConnectionFailure = type("ConnectionFailure", (err.PyMongoError,), {})
++    err.OperationFailure = type("OperationFailure", (err.PyMongoError,), {})
+     err.BulkWriteError = type("BulkWriteError", (err.PyMongoError,), {"__init__": lambda self, results: setattr(self, "details", results)})
+     bs = types.ModuleType("bson")
+     bs.ObjectId = ObjectId
+diff --git a/tests/test_hardening.py b/tests/test_hardening.py
+index e3052a7..0ed1788 100644
+--- a/tests/test_hardening.py
++++ b/tests/test_hardening.py
+@@ -188,6 +188,38 @@ class IndexMongo(Base):
+             self.assertEqual(ei.call_count, 2)
+ 
+ 
++class IndexUniciteSuivi(Base):
++    """ensure_indexes : seule l'impossibilité « doublons existants » est tolérée, jamais une coupure réseau."""
++
++    def _essai(self, erreur):
++        from pymongo.errors import PyMongoError  # noqa: F401
++        from rga import db as rdb
++
++        class Coll:
++            def create_index(self, *a, **k): pass
++
++        class Suivi(Coll):
++            def create_index(self, keys, **k):
++                if k.get("name") == "uniq_suivi_date_zda_enqueteur":
++                    raise erreur
++
++        class Base_:
++            def __getattr__(self, n): return Suivi() if n == "suivi" else Coll()
++
++        rdb.ensure_indexes(Base_())
++
++    def test_coupure_reseau_remonte_pour_etre_reessayee(self):
++        from pymongo.errors import ConnectionFailure
++        with self.assertRaises(ConnectionFailure):
++            self._essai(ConnectionFailure("coupure"))
++
++    def test_doublons_existants_tolere_et_journalise(self):
++        from pymongo.errors import OperationFailure
++        with self.assertLogs("rga.db", "WARNING") as cm:
++            self._essai(OperationFailure("E11000 duplicate key"))
++        self.assertIn("doublons existants", cm.output[0])
++
++
+ class JournalDesConnexions(Base):
+     def test_echec_journalise_sans_mot_de_passe(self):
+         with self.assertLogs(self.app.logger, "WARNING") as cm:
+-- 
+2.43.0
+
+
+From f7f9faa718e8adae995793a56bc3404df045b235 Mon Sep 17 00:00:00 2001
+From: Audit <audit@example.invalid>
+Date: Sat, 12 Dec 2026 05:44:08 +0000
+Subject: [PATCH 2/4] =?UTF-8?q?Tri=20par=20colonne=20dans=20les=20tableaux?=
+ =?UTF-8?q?=20(donn=C3=A9es=20du=20tableau=20principal=20tri=C3=A9es=20ava?=
+ =?UTF-8?q?nt=20pagination,=20autres=20tableaux=20dans=20le=20DOM),=20acce?=
+ =?UTF-8?q?ssible=20au=20clavier?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .github/workflows/ci.yml |  4 +++
+ .gitignore               |  2 ++
+ rga/templates/index.html |  1 +
+ static/css/app.css       |  5 ++++
+ static/js/sort.js        | 58 ++++++++++++++++++++++++++++++++++++++++
+ static/js/tables.js      |  7 ++---
+ tests/js/sort.test.js    | 39 +++++++++++++++++++++++++++
+ tests/test_front_sort.py | 32 ++++++++++++++++++++++
+ 8 files changed, 145 insertions(+), 3 deletions(-)
+ create mode 100644 static/js/sort.js
+ create mode 100644 tests/js/sort.test.js
+ create mode 100644 tests/test_front_sort.py
+
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index e8aa591..2c932ae 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -20,6 +20,10 @@ jobs:
+           python-version: ${{ matrix.python-version }}
+           cache: pip
+           cache-dependency-path: requirements.txt
++      - uses: actions/setup-node@v4
++        with:
++          node-version: 22
++      - run: npm install --no-save jsdom   # tests du tri des colonnes dans un vrai DOM
+       - run: pip install -r requirements.txt ruff pip-audit
+       - name: Lint (erreurs et imports inutilisés)
+         run: ruff check .
+diff --git a/.gitignore b/.gitignore
+index d22756d..786f3e6 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -230,3 +230,5 @@ suivi_rga.xlsx
+ *.csv
+ .env.*
+ !.env.example
++# Dependances JS de test (jsdom), installees en local ou par la CI
++node_modules/
+diff --git a/rga/templates/index.html b/rga/templates/index.html
+index 69451d5..4c001d6 100644
+--- a/rga/templates/index.html
++++ b/rga/templates/index.html
+@@ -28,6 +28,7 @@
+ <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"{{PUBLIC_URL}}/#website","name":"RGA Nabeul","alternateName":"Recensement Général de l’Agriculture 2026/2027 – CRDA Nabeul","url":"{{PUBLIC_URL}}/","inLanguage":"fr"},{"@type":"WebPage","@id":"{{PUBLIC_URL}}/#webpage","url":"{{PUBLIC_URL}}/","name":"RGA 2026/2027 – Suivi des entretiens | CRDA Nabeul","isPartOf":{"@id":"{{PUBLIC_URL}}/#website"},"inLanguage":"fr"}]}</script>
+ <script src="/static/assets/motion.min.js?v={{V}}" defer></script>
+ <script src="/static/js/core.js?v={{V}}" defer></script>
++<script src="/static/js/sort.js?v={{V}}" defer></script>
+ <script src="/static/js/fx.js?v={{V}}" defer></script>
+ <script src="/static/js/session.js?v={{V}}" defer></script>
+ <script src="/static/js/dashboard.js?v={{V}}" defer></script>
+diff --git a/static/css/app.css b/static/css/app.css
+index 51f14d6..8ea3446 100644
+--- a/static/css/app.css
++++ b/static/css/app.css
+@@ -98,6 +98,11 @@ input:focus,select:focus{outline:0;border-color:var(--ac);box-shadow:0 0 0 3px v
+ /* Tableaux */
+ table{width:100%;border-collapse:collapse}
+ th,td{padding:10px 12px;border-bottom:1px solid var(--bd);text-align:left}
++th .sb{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
++th .sb::after{content:"↕";opacity:.35;font-size:11px}
++th[aria-sort=ascending] .sb::after{content:"▲";opacity:1}
++th[aria-sort=descending] .sb::after{content:"▼";opacity:1}
++th .sb:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:4px}
+ th{font-size:12px;font-weight:600;color:var(--mu);text-transform:uppercase;letter-spacing:.3px;white-space:nowrap}
+ .tw{overflow:auto;max-height:520px;border-radius:8px}
+ .tw th{position:sticky;top:0;background:var(--card);z-index:1;box-shadow:0 1px 0 var(--bd)}
+diff --git a/static/js/sort.js b/static/js/sort.js
+new file mode 100644
+index 0000000..c159e55
+--- /dev/null
++++ b/static/js/sort.js
+@@ -0,0 +1,58 @@
++"use strict";
++/* Tri par colonne. Clic (ou Entrée / Espace) sur un en-tête : croissant, puis décroissant, puis ordre d'origine.
++   Le tableau principal (tables.js) trie ses DONNÉES avant la pagination ; les autres tableaux « .tw » sont triés dans le DOM.
++   Ces écrans se redessinent à chaque actualisation : l'état du tri est gardé ici (SORT) et ré-appliqué à chaque nouveau tableau. */
++const SORT={},SORTCB={};   // SORT[id]={k:colonne,dir:1|-1} ; SORTCB[id]=fonction qui ré-applique le tri
++const FR=new Intl.Collator("fr",{numeric:true,sensitivity:"base"});
++
++/* Valeur de tri d'une cellule : nombre (« 1 234 », « 85,5 % »), date (« jj/mm/aaaa [hh:mm] ») ou texte ; null = vide. */
++function sortKey(v){
++ if(v==null)return null;if(typeof v=="number")return v;
++ const s=String(v).trim();if(!s||s=="—"||s=="-")return null;
++ let m=/^(\d{2})\/(\d{2})\/(\d{4})(?:\D+(\d{2}):(\d{2}))?/.exec(s);
++ if(m)return Date.UTC(+m[3],m[2]-1,+m[1],+(m[4]||0),+(m[5]||0));
++ if(/^[-+]?\d[\d\s\u00a0\u202f]*([.,]\d+)?\s*%?$/.test(s))return parseFloat(s.replace(/[\s\u00a0\u202f%]/g,"").replace(",","."));
++ return s}
++const sortCmp=(a,b)=>typeof a=="number"&&typeof b=="number"?a-b:FR.compare(String(a),String(b));
++
++/* Copie triée de `list` selon SORT[sid] (`get(élément, colonne)` donne la valeur). Sans tri actif : `list` telle quelle.
++   Égalités : ordre d'origine conservé. Cellules vides : toujours en dernier, quel que soit le sens. */
++function sortList(list,sid,get){
++ const st=SORT[sid];if(!st)return list;
++ return list.map((x,i)=>[x,sortKey(get(x,st.k)),i]).sort((p,q)=>{
++  const a=p[1],b=q[1];
++  if(a===null||b===null)return a===b?p[2]-q[2]:a===null?1:-1;
++  return sortCmp(a,b)*st.dir||p[2]-q[2]}).map(p=>p[0])}
++
++function sortToggle(sid,k){
++ const st=SORT[sid];
++ if(!st||st.k!==k)SORT[sid]={k,dir:1};else if(st.dir==1)st.dir=-1;else delete SORT[sid];
++ if(SORTCB[sid])SORTCB[sid]()}
++
++/* aria-sort sur les en-têtes (lecteurs d'écran) ; la flèche est dessinée par le CSS. */
++function sortMark(t,sid){
++ const st=SORT[sid];
++ if(t)t.querySelectorAll("th[data-k]").forEach(h=>h.setAttribute("aria-sort",st&&st.k==h.dataset.k?(st.dir==1?"ascending":"descending"):"none"))}
++
++/* Tableau déjà dans le DOM : en-têtes en boutons, lignes réordonnées sur place. */
++function sortEnhance(t,sid){
++ t.dataset.sortable="1";
++ const rows=[...t.rows].slice(1);if(!rows.length)return;
++ [...t.rows[0].cells].forEach((c,i)=>{
++  if(!c.textContent.trim())return;
++  c.dataset.k=i;c.setAttribute("aria-sort","none");
++  c.innerHTML=`<button type="button" class="sb" data-sid="${sid}" data-k="${i}">${c.innerHTML}</button>`});
++ const tb=rows[0].parentNode;
++ SORTCB[sid]=()=>{
++  sortList(rows,sid,(r,k)=>{const c=r.cells[k];return c?(c.dataset.v??c.textContent):""}).forEach(r=>tb.appendChild(r));
++  sortMark(t,sid)};
++ SORTCB[sid]()}
++
++document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("button.sb");if(b)sortToggle(b.dataset.sid,b.dataset.k)});
++
++/* Identifiant stable d'un tableau (pour retrouver son tri après redessin) : conteneur à id + rang du tableau dans ce conteneur. */
++new MutationObserver(()=>{
++ document.querySelectorAll(".tw table:not([data-sortable])").forEach(t=>{
++  const h=t.closest("[id]")||document;
++  sortEnhance(t,(h.id||"")+":"+[...h.querySelectorAll(".tw table")].indexOf(t))})
++}).observe(document.body,{childList:true,subtree:true});
+diff --git a/static/js/tables.js b/static/js/tables.js
+index c84ee4b..79b1400 100644
+--- a/static/js/tables.js
++++ b/static/js/tables.js
+@@ -2,12 +2,13 @@
+ /* Vues « Suivi journalier » et « Affectations » : tableau filtrable + formulaire d'ajout/modification. */
+ const COLS={suivi:[["date_jour","Date"],["Delegation","Délégation"],["ZDA","ZDA"],["Interviewer","Enquêteur"],["nbre_Entretien","Entretiens"]],
+  affectation:[["Jour","Jour"],["Delegation","Délégation"],["Secteur","Secteur"],["ZDA","ZDA"],["Supervisor","Superviseur"]]};
+-function grid(n){const rows=[...D[n]].reverse(),idx=rows.map(r=>JSON.stringify(r).toLowerCase()),PAGE=200,el=$("#v-"+n);let lim=PAGE;   // index de recherche construit une seule fois
+- el.innerHTML=`<div class=tools><button class="btn p" data-act="add" data-n="${n}">+ Ajouter</button><label>Recherche<input id="q-${n}" placeholder="Filtrer…"></label><span id="c-${n}" style="color:var(--mu)">${rows.length} ligne(s)</span></div><div class=card><div class=tw><table><tr>${COLS[n].map(c=>`<th>${c[1]}`).join("")}<th></tr><tbody id="b-${n}"></tbody></table></div><div id="m-${n}" style="text-align:center;margin-top:10px"></div></div>`;
+- const body=()=>{const q=$("#q-"+n).value.toLowerCase(),L=rows.filter((r,i)=>!q||idx[i].includes(q)),sh=L.slice(0,lim);$("#b-"+n).innerHTML=sh.map(r=>`<tr>${COLS[n].map(c=>`<td>${esc(c[0].match(/date|Jour/)&&r[c[0]]?r[c[0]].split("-").reverse().join("/"):r[c[0]]??"")}`).join("")}<td style="white-space:nowrap"><button class="btn icon" data-act="edit" data-n="${n}" data-id="${esc(r.id)}" aria-label="Modifier" title="Modifier">✎</button> <button class="btn icon d" data-act="del" data-n="${n}" data-id="${esc(r.id)}" aria-label="Supprimer" title="Supprimer">🗑</button>`).join("");
++function grid(n){const all=[...D[n]].reverse().map(r=>[r,JSON.stringify(r).toLowerCase()]),PAGE=200,el=$("#v-"+n);let lim=PAGE,rows=sortList(all,n,(p,k)=>p[0][k]);   // [ligne, texte de recherche] construit une seule fois ; rows = all trié (sort.js)
++ el.innerHTML=`<div class=tools><button class="btn p" data-act="add" data-n="${n}">+ Ajouter</button><label>Recherche<input id="q-${n}" placeholder="Filtrer…"></label><span id="c-${n}" style="color:var(--mu)">${rows.length} ligne(s)</span></div><div class=card><div class=tw><table data-sortable=own><tr>${COLS[n].map(c=>`<th data-k="${c[0]}" aria-sort=none><button type=button class=sb data-sid="${n}" data-k="${c[0]}">${c[1]}</button>`).join("")}<th></tr><tbody id="b-${n}"></tbody></table></div><div id="m-${n}" style="text-align:center;margin-top:10px"></div></div>`;
++ const body=()=>{const q=$("#q-"+n).value.toLowerCase(),L=rows.filter(p=>!q||p[1].includes(q)),sh=L.slice(0,lim);$("#b-"+n).innerHTML=sh.map(([r])=>`<tr>${COLS[n].map(c=>`<td>${esc(c[0].match(/date|Jour/)&&r[c[0]]?r[c[0]].split("-").reverse().join("/"):r[c[0]]??"")}`).join("")}<td style="white-space:nowrap"><button class="btn icon" data-act="edit" data-n="${n}" data-id="${esc(r.id)}" aria-label="Modifier" title="Modifier">✎</button> <button class="btn icon d" data-act="del" data-n="${n}" data-id="${esc(r.id)}" aria-label="Supprimer" title="Supprimer">🗑</button>`).join("");
+   $("#c-"+n).textContent=L.length>sh.length?`${sh.length} affichée(s) sur ${fmt(L.length)}`:`${L.length} ligne(s)`;
+   const m=$("#m-"+n);m.innerHTML=L.length>sh.length?`<button class=btn>Afficher plus</button>`:"";
+   const mb=m.querySelector("button");if(mb)mb.onclick=()=>{lim+=PAGE;body()}};
++ SORTCB[n]=()=>{rows=sortList(all,n,(p,k)=>p[0][k]);sortMark(el.querySelector("table"),n);lim=PAGE;body()};sortMark(el.querySelector("table"),n);
+  const qi=$("#q-"+n);qi.applyNow=()=>{lim=PAGE;body()};qi.oninput=debounce(qi.applyNow,150);body()}
+ const opt=(a,v)=>a.map(x=>`<option ${x==v?"selected":""}>${esc(x)}</option>`).join("");
+ function openForm(n,id){let LN=[],IL=[];const multi=n=="suivi"&&!id,mz=n=="affectation"&&!id,r=id?D[n].find(x=>x.id==id):{},d=D.ref,dl=n=="suivi"?[...new Set(D.affectation.filter(a=>M.zd[a.ZDA]).map(a=>M.zd[a.ZDA].dnom))]:d.delegations.map(x=>x.nom);if(!dl.length){alert("Aucune ZDA dans la liste des affectations : ajoutez d’abord une affectation.");return}const dn=dl.includes(r.Delegation)?r.Delegation:dl[0],dcode=Object.keys(M.dn).find(k=>M.dn[k]==dn);
+diff --git a/tests/js/sort.test.js b/tests/js/sort.test.js
+new file mode 100644
+index 0000000..c49fb07
+--- /dev/null
++++ b/tests/js/sort.test.js
+@@ -0,0 +1,39 @@
++/* Tri par colonne (static/js/sort.js + tables.js) dans un vrai DOM (jsdom). Lancé par tests/test_front_sort.py. */
++const {JSDOM,VirtualConsole}=require("jsdom"),fs=require("fs"),R=require("path").join(__dirname,"..","..","static","js")+"/";
++const vc=new VirtualConsole();vc.on("jsdomError",e=>console.log("jsdomError:",e.message.split("\n")[0]));vc.on("error",e=>console.log("console.error:",e));
++const dom=new JSDOM(`<body><div id="v-suivi"></div><div id="v-account"><div class="tw"><table><tr><th>Code<th>Nom<th class=n>Entretiens<th>Dernier accès<th></tr><tr><td>S01<td>Ali<td>1 200<td>05/11/2026 09:30<td><button>x</button><tr><td>S02<td>Émir<td>85,5 %<td>05/11/2026 08:15<td><tr><td>S10<td>Zied<td>—<td>—<td></table></div></div></body>`,{runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc});
++const w=dom.window;const load=src=>{const e=w.document.createElement("script");e.textContent=src;w.document.body.appendChild(e)};
++
++for(const f of ["core.js","sort.js","tables.js"])load(fs.readFileSync(R+f,"utf8"));
++let ok=0,bad=0;const t=(n,c)=>{c?ok++:(bad++,console.log("ÉCHEC",n))};
++const tick=()=>new Promise(r=>setTimeout(r,20));
++(async()=>{
++ // --- tableau principal : 250 lignes > une page de 200 : le tri doit porter sur TOUTES les données
++ const rows=[];for(let i=0;i<250;i++)rows.push({id:"i"+i,date_jour:"2026-11-"+String(1+i%28).padStart(2,"0"),Delegation:"Nabeul",ZDA:1000-i,Interviewer:"E"+i,nbre_Entretien:(i*37)%1000});
++ w.eval("D={suivi:"+JSON.stringify(rows)+",affectation:[],ref:{}}");
++ w.eval('grid("suivi")');
++ const col=(k)=>[...w.document.querySelectorAll("#b-suivi tr")].map(r=>r.cells[k].textContent);
++ t("défaut : plus récent d'abord (ordre inversé)",col(2)[0]=="751");
++ const btn=k=>w.document.querySelector(`#v-suivi button.sb[data-k="${k}"]`);
++ btn("ZDA").click();
++ t("ZDA croissant sur toutes les lignes (pas seulement la page)",col(2)[0]=="751"&&col(2)[199]=="950");
++ t("aria-sort ascending",btn("ZDA").parentNode.getAttribute("aria-sort")=="ascending");
++ btn("ZDA").click();t("ZDA décroissant",col(2)[0]=="1000");
++ t("aria-sort descending",btn("ZDA").parentNode.getAttribute("aria-sort")=="descending");
++ btn("ZDA").click();t("3e clic : ordre d'origine",col(2)[0]=="751"&&w.document.querySelector("#v-suivi th[aria-sort=ascending],#v-suivi th[aria-sort=descending]")==null);
++ btn("nbre_Entretien").click();{const v=col(4).map(Number),all=rows.map(r=>r.nbre_Entretien).sort((a,b)=>a-b);t("numérique (9 < 100 < 1000), pas tri texte, sur toutes les lignes",v.every((x,i)=>!i||x>=v[i-1])&&v[0]==all[0]&&v[199]==all[199]&&v.some(x=>x<100)&&v.some(x=>x>=100))}
++ btn("date_jour").click();t("date : 01/11/2026 en premier",col(0)[0]=="01/11/2026");
++ w.eval('grid("suivi")');   // redessin (actualisation automatique) : le tri doit survivre
++ t("tri conservé après redessin",col(0)[0]=="01/11/2026"&&w.document.querySelector('#v-suivi button[data-k="date_jour"]').parentNode.getAttribute("aria-sort")=="ascending");
++ const q=w.document.querySelector("#q-suivi");q.value="e249";q.applyNow();t("filtre + tri ensemble",col(3).length==1&&col(3)[0]=="E249");
++ // --- tableaux triés dans le DOM (MutationObserver)
++ await tick();
++ const tb=w.document.querySelector("#v-account table"),cells=k=>[...tb.rows].slice(1).map(r=>r.cells[k].textContent);
++ t("tableau DOM : en-têtes transformés en boutons",tb.querySelectorAll("button.sb").length==4&&tb.rows[0].cells[4].querySelector("button.sb")==null);
++ const b=k=>tb.querySelector(`button.sb[data-k="${k}"]`);
++ b(2).click();t("nombres fr (1 200 / 85,5 %) : 85,5 avant 1 200, vide en dernier",cells(2).join("|")=="85,5 %|1 200|—");
++ b(2).click();t("décroissant : vide toujours en dernier",cells(2).join("|")=="1 200|85,5 %|—");
++ b(3).click();t("dates jj/mm/aaaa hh:mm",cells(3)[0]=="05/11/2026 08:15");
++ b(1).click();t("texte, accents (Ali < Émir < Zied)",cells(1).join("|")=="Ali|Émir|Zied");
++ b(1).click();b(1).click();t("retour à l'ordre d'origine",cells(0).join("|")=="S01|S02|S10");
++ console.log(`${ok} vérifications OK, ${bad} échec(s)`);process.exit(bad?1:0)})();
+diff --git a/tests/test_front_sort.py b/tests/test_front_sort.py
+new file mode 100644
+index 0000000..da64f11
+--- /dev/null
++++ b/tests/test_front_sort.py
+@@ -0,0 +1,32 @@
++"""Tri par colonne côté navigateur : exécute tests/js/sort.test.js (jsdom). Ignoré si Node.js ou jsdom sont absents
++(en local : `npm install --no-save jsdom` à la racine ; la CI l'installe)."""
++import os
++import shutil
++import subprocess
++import unittest
++
++RACINE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++
++
++def _node_et_jsdom():
++    node = shutil.which("node")
++    if not node:
++        return None
++    ok = subprocess.run([node, "-e", "require.resolve('jsdom')"], cwd=RACINE, capture_output=True).returncode == 0
++    return node if ok else None
++
++
++class TriDesColonnes(unittest.TestCase):
++    def test_tri_dans_un_vrai_dom(self):
++        node = _node_et_jsdom()
++        if not node:
++            self.skipTest("Node.js + jsdom non disponibles")
++        r = subprocess.run([node, os.path.join("tests", "js", "sort.test.js")], cwd=RACINE, capture_output=True, text=True, timeout=60)
++        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
++        self.assertIn("0 échec", r.stdout)
++
++    def test_page_charge_sort_js_avant_les_ecrans(self):
++        html = open(os.path.join(RACINE, "rga", "templates", "index.html"), encoding="utf-8").read()
++        self.assertIn('/static/js/sort.js?v={{V}}', html)
++        self.assertLess(html.index("core.js"), html.index("sort.js"))
++        self.assertLess(html.index("sort.js"), html.index("tables.js"))
+-- 
+2.43.0
+
+
+From cb66f56d24c8c8537fdc8ac868144528c6b102df Mon Sep 17 00:00:00 2001
+From: Audit <audit@example.invalid>
+Date: Sat, 12 Dec 2026 05:48:41 +0000
+Subject: [PATCH 3/4] =?UTF-8?q?Double=20authentification=20TOTP=20de=20l'a?=
+ =?UTF-8?q?dministrateur=20et=20verrou=20de=20compte=20par=20=C2=AB=20appa?=
+ =?UTF-8?q?reil=20connu=20=C2=BB=20(fin=20du=20blocage=20=C3=A0=20distance?=
+ =?UTF-8?q?=20des=20comptes)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .env.example              |   1 +
+ README.md                 |  29 ++++
+ render.yaml               |   2 +
+ rga/__init__.py           |   4 +
+ rga/auth.py               |   1 +
+ rga/config.py             |   9 ++
+ rga/device.py             |  41 ++++++
+ rga/mfa.py                |  30 +++++
+ rga/routes/auth_routes.py |  77 +++++++----
+ rga/templates/index.html  |   1 +
+ rga/totp.py               |  58 ++++++++
+ scripts/totp_setup.py     |  61 +++++++++
+ static/js/account.js      |   2 +-
+ static/js/core.js         |   2 +-
+ static/js/main.js         |   5 +-
+ tests/js/login.test.js    |  37 +++++
+ tests/test_app.py         |  12 +-
+ tests/test_front_sort.py  |  10 +-
+ tests/test_totp_lock.py   | 274 ++++++++++++++++++++++++++++++++++++++
+ 19 files changed, 622 insertions(+), 34 deletions(-)
+ create mode 100644 rga/device.py
+ create mode 100644 rga/mfa.py
+ create mode 100644 rga/totp.py
+ create mode 100644 scripts/totp_setup.py
+ create mode 100644 tests/js/login.test.js
+ create mode 100644 tests/test_totp_lock.py
+
+diff --git a/.env.example b/.env.example
+index d354e04..36c6549 100644
+--- a/.env.example
++++ b/.env.example
+@@ -4,4 +4,5 @@ SECRET_KEY=               # 32+ caracteres aleatoires : python -c "import secret
+ ADMIN_LOGIN=admin
+ MONGO_URI=                # mongodb+srv://utilisateur:motdepasse@cluster/...
+ MONGO_DB=rga
++ADMIN_TOTP_SECRET=        # double authentification admin (recommandee) : python scripts/totp_setup.py
+ PUBLIC_URL=https://rga-app.onrender.com/   #utilise par robots.txt et sitemap.xml
+diff --git a/README.md b/README.md
+index 0d04e84..098f02b 100644
+--- a/README.md
++++ b/README.md
+@@ -14,6 +14,8 @@ rga/
+   auth.py               sessions, décorateurs @auth / @admin, expiration par inactivité
+   security.py           HTTPS, CSRF, en-têtes (CSP stricte), cache, compression gzip
+   throttle.py           limiteur de tentatives de connexion
++  totp.py, mfa.py       double authentification de l'administrateur (TOTP, RFC 6238)
++  device.py             cookie « appareil connu » (verrou de compte)
+   validation.py         validation des lignes suivi / affectation (dates, délégation de la ZDA, affectations)
+   integrity.py          contrôle d'intégrité des données existantes (lecture seule, `scripts/check_integrity.py`)
+   notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
+@@ -55,6 +57,7 @@ python -m unittest discover -s tests -t .   # aucune connexion MongoDB : base fa
+ | `PUBLIC_URL` | URL publique : canonical, Open Graph, `robots.txt`, `sitemap.xml` |
+ | `SESSION_IDLE_SECONDS` | expiration par inactivité, défaut **300 (5 min)** |
+ | `SESSION_MAX_SECONDS` | durée absolue maximale d'une session, défaut 28800 (8 h) |
++| `ADMIN_TOTP_SECRET` | secret TOTP de l'administrateur (base32, généré par `scripts/totp_setup.py`) : active la double authentification |
+ | `SUIVI_MIN_DATE` | premier jour de campagne (AAAA-MM-JJ, défaut `2026-01-01`) : une saisie de suivi ne peut être ni antérieure, ni postérieure à aujourd'hui (heure de Tunis) |
+ | `OWNER_NAME`, `OWNER_PHONE` | coordonnées affichées **uniquement à l'administrateur connecté** |
+ 
+@@ -68,6 +71,32 @@ Par défaut (sans `DEV=1`), l'application se comporte comme en production : elle
+ - Health check : `/healthz`
+ - `runtime.txt` n'est pas lu par Render : la version de Python est fixée par la variable `PYTHON_VERSION` (voir `render.yaml`, ou le tableau de bord pour un service créé à la main).
+ 
++## Double authentification de l'administrateur (TOTP)
++
++Le compte administrateur voit et exporte toutes les données : en plus du mot de passe, il peut exiger un code à 6 chiffres
++renouvelé toutes les 30 s (Google Authenticator, Microsoft Authenticator, Aegis, FreeOTP…). Aucune dépendance supplémentaire.
++
++1. `python scripts/totp_setup.py` : génère le secret, l'affiche (clé à saisir ou adresse `otpauth://`) et vérifie un premier code.
++2. Définir `ADMIN_TOTP_SECRET` chez l'hébergeur (Render : *Environment*), redéployer.
++3. À la connexion, après le mot de passe, le formulaire demande le code. Un code ne sert qu'une fois ; ±30 s de décalage d'horloge sont tolérés.
++
++- **Facultatif au déploiement** : sans `ADMIN_TOTP_SECRET`, rien ne change (un avertissement est écrit au démarrage en production).
++  L'imposer d'emblée vous aurait enfermé dehors lors de la mise à jour.
++- **Téléphone perdu** : retirer `ADMIN_TOTP_SECRET`, redéployer, puis refaire la procédure. Garder le secret dans un gestionnaire de mots de passe.
++- Un code faux compte comme un échec ; au-delà de 10 codes faux pour le compte, plus aucun essai pendant 5 min.
++- Les superviseurs et observateurs ne sont pas concernés. Le secret n'est jamais journalisé.
++
++## Verrou de compte et « appareil connu »
++
++Le verrou par compte (20 échecs, toutes IP confondues) protège contre les attaques réparties, mais permettait à n'importe qui de **bloquer l'administrateur
++ou un superviseur indéfiniment**, même avec le bon mot de passe. Un simple ralentissement n'y change rien (un attaquant patient occupe le créneau en permanence).
++Maintenant, un navigateur qui s'est déjà connecté avec succès reçoit un cookie signé (HttpOnly, 30 jours) lié au compte **et** à son mot de passe actuel :
++le verrou de compte ne le concerne plus. Un attaquant n'a pas ce cookie, pour lui le verrou reste entier.
++
++- Le cookie ne remplace jamais le mot de passe et ne lève pas les limites par IP ni par couple (IP, identifiant).
++- Il devient invalide si le mot de passe change (réinitialisation, changement), si `SECRET_KEY` change, ou après 30 jours.
++- Premier accès depuis un nouvel appareil **pendant** une attaque : refusé (429) jusqu'à la fin du verrou (5 min). C'est le compromis assumé.
++
+ ## Contrôles de cohérence des saisies
+ 
+ Appliqués par le serveur (jamais seulement par l'interface), à l'ajout comme à la modification :
+diff --git a/render.yaml b/render.yaml
+index 96dbcaf..48d25cc 100644
+--- a/render.yaml
++++ b/render.yaml
+@@ -18,6 +18,8 @@ services:
+         sync: false
+       - key: MONGO_URI
+         sync: false
++      - key: ADMIN_TOTP_SECRET   # double authentification admin (recommandee) : python scripts/totp_setup.py
++        sync: false
+       - key: MONGO_DB
+         value: rga
+       - key: ADMIN_LOGIN
+diff --git a/rga/__init__.py b/rga/__init__.py
+index f019120..f995705 100644
+--- a/rga/__init__.py
++++ b/rga/__init__.py
+@@ -8,6 +8,7 @@ from werkzeug.security import generate_password_hash
+ from .cache import PayloadCache
+ from .routes.carto_routes import CARTO_TTL
+ from .config import BASE, Settings
++from . import mfa
+ from .db import init_db
+ from .errors import register_errors
+ from .routes import register_routes
+@@ -24,6 +25,9 @@ def create_app(env=None, dotenv=True):
+     app.secret_key = s.secret_key or os.urandom(32)   # en production : obligatoire (vérifié dans Settings)
+     app.extensions["rga.settings"] = s
+     app.extensions["rga.throttle"] = Throttle()
++    mfa.init(app)
++    if s.production and not s.admin_totp_key:
++        app.logger.warning("ADMIN_TOTP_SECRET non defini : double authentification de l'administrateur desactivee (recommandee, voir README)")
+     app.extensions["rga.data_cache"] = PayloadCache()
+     app.extensions["rga.carto_cache"] = PayloadCache(ttl=CARTO_TTL, max_items=64)   # géométries : changent rarement, un élément par périmètre
+     app.extensions["rga.admin_hash"] = generate_password_hash(s.password or "changeme")
+diff --git a/rga/auth.py b/rga/auth.py
+index 0ac67b4..2c7b85b 100644
+--- a/rga/auth.py
++++ b/rga/auth.py
+@@ -76,6 +76,7 @@ def session_payload():
+         out["code"] = session.get("uid")
+     if ok and session.get("role") == "admin":
+         out["contact"] = {"name": cfg.owner_name, "phone": cfg.owner_phone}   # visible seulement une fois connecté
++        out["totp"] = cfg.admin_totp_key is not None
+     return out
+ 
+ 
+diff --git a/rga/config.py b/rga/config.py
+index f71c03c..6b2f8aa 100644
+--- a/rga/config.py
++++ b/rga/config.py
+@@ -3,6 +3,8 @@ import datetime as dt
+ import os
+ import re
+ 
++from . import totp
++
+ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ 
+ 
+@@ -59,6 +61,7 @@ class Settings:
+         self.password = g("APP_PASSWORD", "")
+         self.secret_key = g("SECRET_KEY", "")
+         self.admin_login = g("ADMIN_LOGIN", "admin").strip().lower()
++        self.admin_totp_secret = g("ADMIN_TOTP_SECRET", "").strip()   # double authentification de l'administrateur (voir README)
+         self.mongo_uri = g("MONGO_URI", "")
+         self.mongo_db = g("MONGO_DB", "rga")
+         self.public_url = g("PUBLIC_URL", "https://rga-app.onrender.com").rstrip("/")
+@@ -75,6 +78,12 @@ class Settings:
+         self._validate()
+ 
+     def _validate(self):
++        self.admin_totp_key = None
++        if self.admin_totp_secret:   # vérifié aussi hors production : un secret invalide ne doit pas passer inaperçu
++            try:
++                self.admin_totp_key = totp.normalize(self.admin_totp_secret)
++            except ValueError as e:
++                raise RuntimeError(f"ADMIN_TOTP_SECRET invalide ({e}) : base32 attendu, genere par scripts/totp_setup.py")
+         if self.production:   # refuse de démarrer en production avec une configuration faible (définir DEV=1 en local)
+             if self.password in ("", "changeme") or len(self.password) < 12:
+                 raise RuntimeError("APP_PASSWORD doit etre defini (12 caracteres minimum) en production.")
+diff --git a/rga/device.py b/rga/device.py
+new file mode 100644
+index 0000000..3370097
+--- /dev/null
++++ b/rga/device.py
+@@ -0,0 +1,41 @@
++"""Cookie « appareil connu » : le VERROU DE COMPTE ne s'applique pas au navigateur où ce compte s'est déjà connecté.
++
++Problème corrigé : le verrou par compte (20 échecs, toutes IP confondues) permettait à n'importe qui, depuis quelques IP, de
++bloquer l'administrateur ou un superviseur indéfiniment, même avec le bon mot de passe. Maintenant, un navigateur qui s'est
++connecté avec succès reçoit un cookie signé (HttpOnly, 30 jours) lié au compte ET à son mot de passe actuel : tant qu'il le
++présente, le verrou de compte ne le concerne pas. Un attaquant n'a pas ce cookie : pour lui, le verrou reste entier.
++Ce cookie ne remplace jamais le mot de passe et ne lève pas les limites par IP ni par couple (IP, identifiant).
++Il devient invalide si le mot de passe change, si la clé secrète change ou au bout de 30 jours.
++"""
++from flask import current_app, request
++from itsdangerous import BadSignature, URLSafeTimedSerializer
++
++from .auth import fingerprint
++from .ctx import cfg
++
++DAYS = 30
++
++
++def name():
++    return "__Host-rga_dev" if cfg.production else "rga_dev"   # __Host- : Secure + Path=/ + sans Domain (HTTPS, donc production)
++
++
++def _ser():
++    return URLSafeTimedSerializer(current_app.secret_key, salt="rga-device")
++
++
++def known(ident, acc):
++    """True si la requête porte un cookie valide pour CE compte et son mot de passe actuel."""
++    token = request.cookies.get(name())
++    if not token or not acc:
++        return False
++    try:
++        d = _ser().loads(token, max_age=DAYS * 86400)
++    except BadSignature:
++        return False
++    return isinstance(d, dict) and d.get("a") == ident.lower() and d.get("pv") == fingerprint(acc["seal"])
++
++
++def issue(resp, ident, acc):
++    resp.set_cookie(name(), _ser().dumps({"a": ident.lower(), "pv": fingerprint(acc["seal"])}), max_age=DAYS * 86400,
++                    secure=cfg.production, httponly=True, samesite="Lax", path="/")
+diff --git a/rga/mfa.py b/rga/mfa.py
+new file mode 100644
+index 0000000..86099f1
+--- /dev/null
++++ b/rga/mfa.py
+@@ -0,0 +1,30 @@
++"""Double authentification de l'administrateur (TOTP). Active seulement si ADMIN_TOTP_SECRET est défini.
++
++Le dernier pas de temps accepté est gardé en mémoire (comme le limiteur de tentatives : un seul worker) pour qu'un code
++ne serve qu'une fois ; un redémarrage ne rouvre qu'une fenêtre de 90 s au plus.
++"""
++import threading
++
++from flask import current_app
++
++from . import clock, totp
++from .ctx import cfg
++
++
++def init(app):
++    app.extensions["rga.totp"] = {"lock": threading.Lock(), "last": 0}
++
++
++def enabled():
++    return cfg.admin_totp_key is not None
++
++
++def accept(code):
++    """True si le code est valide ET jamais utilisé (le verrou rend « vérifier puis marquer » atomique entre threads)."""
++    st = current_app.extensions["rga.totp"]
++    with st["lock"]:
++        step = totp.verify(cfg.admin_totp_key, code, clock.now(), st["last"])
++        if step is None:
++            return False
++        st["last"] = step
++        return True
+diff --git a/rga/routes/auth_routes.py b/rga/routes/auth_routes.py
+index d419115..cd72b41 100644
+--- a/rga/routes/auth_routes.py
++++ b/rga/routes/auth_routes.py
+@@ -4,6 +4,7 @@ import re
+ from flask import Blueprint, current_app, jsonify, request, session
+ from werkzeug.security import check_password_hash, generate_password_hash
+ 
++from .. import device, mfa
+ from ..auth import auth, begin_session, fingerprint, get_user, mark_presence, session_payload, set_user_hash
+ from ..ctx import admin_hash, cfg, db, throttle
+ from ..db import CI
+@@ -32,6 +33,24 @@ def too_many(wait):
+ 
+ ACCOUNT_MAX_FAILS = 20   # échecs cumulés sur un même identifiant, toutes IP confondues (verrou par compte)
+ IP_MAX_FAILS = 30        # échecs cumulés depuis une même IP, tous identifiants confondus
++MFA_MAX_FAILS = 10       # codes de vérification faux pour un même compte (même mot de passe juste : ça ne se devine pas)
++
++
++def find_account(ident):
++    """Compte de l'identifiant : dict(role, name, sup, uid, hash, seal, must), ou None s'il n'existe pas / n'a pas de mot de passe.
++    `seal` : valeur stable liée au mot de passe, pour le cookie « appareil connu » (le hash de l'admin change à chaque démarrage)."""
++    if ident.lower() == cfg.admin_login:
++        return dict(role="admin", name="Administrateur", sup=None, uid=None, hash=admin_hash(), seal=cfg.password, must=False)
++    if not ident:
++        return None
++    s, kind = db.supervisors.find_one({"code": ident}, collation=CI), "superviseur"
++    if not s:   # sinon, compte observateur (lecture seule)
++        s, kind = db.observers.find_one({"code": ident}, collation=CI), "observateur"
++    u = get_user(s["code"]) if s else None
++    if not u:
++        return None
++    return dict(role=kind, name=s["nom"], sup=s["code"] if kind == "superviseur" else None, uid=s["code"],
++                hash=u["hash"], seal=u["hash"], must=bool(u.get("must_change")))
+ 
+ 
+ @bp.post("/api/login")
+@@ -39,39 +58,49 @@ def login():
+     ip = request.remote_addr or "?"
+     d = body()
+     ident, pw = str(d.get("login", "")).strip()[:64], str(d.get("password", ""))[:256]
+-    # trois clés : (ip, identifiant), identifiant seul (verrou du compte) et ip seule (pulvérisation de mots de passe)
+-    k_pair, k_acct, k_ip = ("login", ip, ident.lower()), ("acct", ident.lower()), ("ip", ip)
+-    wait = throttle.retry_after(k_pair, k_acct, k_ip)
++    code = str(d.get("totp", "")).strip()[:16]
++    # clés : (ip, identifiant), identifiant seul (verrou du compte), ip seule (pulvérisation de mots de passe), codes de vérification
++    k_pair, k_acct, k_ip, k_mfa = ("login", ip, ident.lower()), ("acct", ident.lower()), ("ip", ip), ("mfa", ident.lower())
++    # « Appareil connu » : ce navigateur s'est déjà connecté à ce compte (cookie signé, device.py) => le verrou de COMPTE ne s'applique
++    # pas à lui (sinon quelques IP suffisaient à bloquer l'administrateur). Lecture en base seulement si le cookie est présent.
++    acc, dev_ok = None, False
++    if request.cookies.get(device.name()):
++        acc = find_account(ident)
++        dev_ok = device.known(ident, acc)
++    wait = throttle.retry_after(k_pair, k_ip, k_mfa, *(() if dev_ok else (k_acct,)))
+     if wait > 0:
+         current_app.logger.info("login_bloque ip=%s compte=%s attente=%ds", ip, who(ident), int(wait) + 1)
+         return too_many(wait)
+-    ok, role, name, sup, pw_hash, must, uid = False, None, None, None, None, False, None
+-    if ident.lower() == cfg.admin_login:
+-        ok = check_password_hash(admin_hash(), pw)
+-        role, name = "admin", "Administrateur"
+-    else:
+-        kind = "superviseur"
+-        s = db.supervisors.find_one({"code": ident}, collation=CI) if ident else None
+-        if not s and ident:   # sinon, compte observateur (lecture seule)
+-            s, kind = db.observers.find_one({"code": ident}, collation=CI), "observateur"
+-        u = get_user(s["code"]) if s else None
+-        ok = check_password_hash(u["hash"] if u else DUMMY, pw) and bool(u)
+-        if ok:
+-            role, name, pw_hash, must, uid = kind, s["nom"], u["hash"], bool(u.get("must_change")), s["code"]
+-            sup = s["code"] if kind == "superviseur" else None
++    acc = acc or find_account(ident)
++    ok = check_password_hash(acc["hash"] if acc else DUMMY, pw) and bool(acc)   # hash factice si le compte n'existe pas : même durée
++    mfa_failed = False
++    if ok and acc["role"] == "admin" and mfa.enabled():
++        if not code:   # mot de passe juste, second facteur attendu : pas un échec (le navigateur redemande avec le code)
++            current_app.logger.info("login_2fa_requis ip=%s compte=%s", ip, who(ident))
++            return jsonify(error="Code de vérification requis", totp_required=True), 401
++        if not mfa.accept(code):
++            ok, mfa_failed = False, True
+     if ok:
+         # ne remet à zéro que les compteurs de CET identifiant : jamais celui de l'IP, ni ceux d'un autre compte
+         throttle.reset(k_pair)
+         throttle.reset(k_acct)
+-        begin_session(role, name, sup, pw_hash, must, uid)
+-        if sup:
+-            mark_presence(sup, login=True)
+-        current_app.logger.info("login_ok ip=%s compte=%s role=%s", ip, who(ident), role)
+-        return jsonify(session_payload())
+-    current_app.logger.warning("login_echec ip=%s compte=%s", ip, who(ident))   # sans cette trace, une attaque par force brute reste invisible
++        throttle.reset(k_mfa)
++        begin_session(acc["role"], acc["name"], acc["sup"], acc["hash"] if acc["role"] != "admin" else None, acc["must"], acc["uid"])
++        if acc["sup"]:
++            mark_presence(acc["sup"], login=True)
++        current_app.logger.info("login_ok ip=%s compte=%s role=%s 2fa=%s", ip, who(ident), acc["role"],
++                                "oui" if acc["role"] == "admin" and mfa.enabled() else "non")
++        resp = jsonify(session_payload())
++        device.issue(resp, ident, acc)
++        return resp
++    current_app.logger.warning("login_echec ip=%s compte=%s%s", ip, who(ident), " cause=code_2fa" if mfa_failed else "")   # sans cette trace, une attaque par force brute reste invisible
+     throttle.fail(k_pair)
+-    throttle.fail(k_acct, ACCOUNT_MAX_FAILS)
++    if not dev_ok:
++        throttle.fail(k_acct, ACCOUNT_MAX_FAILS)
+     throttle.fail(k_ip, IP_MAX_FAILS)
++    if mfa_failed:
++        throttle.fail(k_mfa, MFA_MAX_FAILS)
++        return jsonify(error="Code de vérification incorrect", totp_required=True), 401
+     return jsonify(error="Identifiant ou mot de passe incorrect"), 401   # refus immédiat : aucun thread bloqué par un sleep
+ 
+ 
+diff --git a/rga/templates/index.html b/rga/templates/index.html
+index 4c001d6..cc6c985 100644
+--- a/rga/templates/index.html
++++ b/rga/templates/index.html
+@@ -49,6 +49,7 @@
+   <form id="lf" autocomplete="on">
+    <label>Identifiant<input id="lg" name="username" autocomplete="username" autocapitalize="none" required autofocus></label>
+    <label style="margin-top:8px">Mot de passe<input type="password" id="pw" name="password" autocomplete="current-password" required></label>
++   <label id="tl" style="margin-top:8px;display:none">Code de vérification (application d’authentification)<input id="tp" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]{6,7}"></label>
+    <p id="lerr" role="alert"></p>
+    <button class="btn p" id="lb" style="width:100%">Se connecter</button>
+   </form>
+diff --git a/rga/totp.py b/rga/totp.py
+new file mode 100644
+index 0000000..334c0b8
+--- /dev/null
++++ b/rga/totp.py
+@@ -0,0 +1,58 @@
++"""TOTP (RFC 6238) avec la seule bibliothèque standard : SHA-1, 6 chiffres, pas de 30 s.
++
++Compatible avec Google Authenticator, Microsoft Authenticator, Aegis, FreeOTP, 1Password, etc.
++"""
++import base64
++import hashlib
++import hmac
++import re
++import secrets
++import struct
++import urllib.parse
++
++STEP = 30      # secondes par code
++DIGITS = 6
++DRIFT = 1      # pas tolérés de chaque côté (horloge du téléphone un peu décalée) : fenêtre de 90 s au total
++MIN_BYTES = 10  # 80 bits minimum (RFC 4226) ; new_secret() en génère 160
++
++
++def new_secret():
++    """Secret aléatoire de 160 bits, en base32 (32 caractères) : ce qu'on saisit dans l'application d'authentification."""
++    return base64.b32encode(secrets.token_bytes(20)).decode()
++
++
++def normalize(secret):
++    """Base32 → octets. Tolère espaces, tirets et minuscules (saisie manuelle). ValueError si invalide ou trop court."""
++    s = re.sub(r"[\s-]", "", str(secret)).upper()
++    key = base64.b32decode(s + "=" * (-len(s) % 8))   # binascii.Error (sous-classe de ValueError) si caractère invalide
++    if len(key) < MIN_BYTES:
++        raise ValueError("secret trop court (80 bits minimum)")
++    return key
++
++
++def code_at(key, step):
++    mac = hmac.new(key, struct.pack(">Q", step), hashlib.sha1).digest()
++    o = mac[-1] & 15
++    return f"{(struct.unpack('>I', mac[o:o + 4])[0] & 0x7FFFFFFF) % 10 ** DIGITS:0{DIGITS}d}"
++
++
++def verify(key, code, now, last_step=0):
++    """Pas de temps du code s'il est valide et PLUS RÉCENT que `last_step`, sinon None.
++
++    `last_step` (dernier pas accepté) interdit de rejouer un code déjà utilisé, même dans sa fenêtre de validité.
++    """
++    code = re.sub(r"\s", "", str(code))
++    if not re.fullmatch(r"\d{%d}" % DIGITS, code):
++        return None
++    cur, found = int(now // STEP), None
++    for s in range(cur - DRIFT, cur + DRIFT + 1):
++        if hmac.compare_digest(code_at(key, s), code) and s > last_step:   # pas de sortie anticipée : temps constant
++            found = s
++    return found
++
++
++def uri(secret, account, issuer):
++    """Adresse otpauth:// (à transformer en QR code ou à saisir à la main dans l'application)."""
++    label = urllib.parse.quote(f"{issuer}:{account}")
++    q = urllib.parse.urlencode({"secret": secret, "issuer": issuer, "algorithm": "SHA1", "digits": DIGITS, "period": STEP})
++    return f"otpauth://totp/{label}?{q}"
+diff --git a/scripts/totp_setup.py b/scripts/totp_setup.py
+new file mode 100644
+index 0000000..d1d257f
+--- /dev/null
++++ b/scripts/totp_setup.py
+@@ -0,0 +1,61 @@
++"""Configure la double authentification (TOTP) de l'administrateur.
++
++    python scripts/totp_setup.py                  génère un secret, l'affiche, vérifie un premier code
++    python scripts/totp_setup.py --secret XXXX    vérifie un secret existant (ex. après un changement de téléphone)
++
++Le secret n'est écrit nulle part : le copier dans la variable d'environnement ADMIN_TOTP_SECRET de l'hébergeur.
++"""
++import argparse
++import os
++import sys
++import time
++
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++
++from rga import totp  # noqa: E402
++
++
++def main(argv=None, ask=input, now=time.time, out=print):
++    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    ap.add_argument("--secret", help="secret existant à vérifier (au lieu d'en générer un)")
++    ap.add_argument("--account", default="admin", help="nom affiché dans l'application d'authentification")
++    ap.add_argument("--issuer", default="RGA Nabeul")
++    ap.add_argument("--no-check", action="store_true", help="ne pas demander de code de vérification")
++    a = ap.parse_args(argv)
++    try:
++        secret = a.secret or totp.new_secret()
++        key = totp.normalize(secret)
++    except ValueError as e:
++        out(f"Secret invalide : {e}")
++        return 2
++    spaced = " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
++    out("Dans l'application d'authentification (Google Authenticator, Microsoft Authenticator, Aegis, FreeOTP…) :")
++    out("  Ajouter un compte > saisir une clé de configuration, type « basé sur l'heure ».")
++    out(f"  Clé : {spaced}")
++    out(f"  Ou adresse otpauth (QR code) : {totp.uri(secret, a.account, a.issuer)}")
++    try:   # QR code dans le terminal si la bibliothèque optionnelle `qrcode` est installée
++        import qrcode
++        qr = qrcode.QRCode()
++        qr.add_data(totp.uri(secret, a.account, a.issuer))
++        qr.print_ascii(invert=True)
++    except ImportError:
++        pass
++    if not a.no_check:
++        for _ in range(3):
++            code = ask("Code à 6 chiffres affiché par l'application : ")
++            if totp.verify(key, code, now()) is not None:
++                out("Code correct : l'application est bien configurée.")
++                break
++            out("Code incorrect (vérifier l'heure du téléphone) — nouvel essai.")
++        else:
++            out("Trois codes incorrects : rien n'est validé. Recommencer avant de définir la variable.")
++            return 1
++    out("\nDéfinir sur l'hébergeur (Render : Environment) puis redéployer :")
++    out(f"  ADMIN_TOTP_SECRET={secret}")
++    out("Conserver ce secret dans un gestionnaire de mots de passe : il permet de reconfigurer un nouveau téléphone.")
++    out("En cas de téléphone perdu : retirer la variable ADMIN_TOTP_SECRET, redéployer, puis refaire cette procédure.")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/static/js/account.js b/static/js/account.js
+index 286cead..0211823 100644
+--- a/static/js/account.js
++++ b/static/js/account.js
+@@ -2,7 +2,7 @@
+ /* Profil, changement de mot de passe et gestion des comptes superviseurs (administrateur). */
+ function profil(){const el=$("#v-profil"),r=D.ref,s=r.supervisors[0]||{},adm=ROLE=="admin",obs=ROLE=="observateur";
+  const prev=r.zda.reduce((a,z)=>a+(+z.expl||0),0),real=D.suivi.reduce((a,x)=>a+(+x.nbre_Entretien||0),0),row=(k,v)=>`<tr><th style="width:42%">${esc(k)}<td>${esc(v||"—")}`;
+- el.innerHTML=`<div class="grid c2"><div class=card><h3>Mon profil</h3><table>${adm?row("Compte","Administrateur")+(ME.contact&&ME.contact.phone?row(ME.contact.name||"Contact",ME.contact.phone):""):obs?row("Compte","Observateur (lecture seule)")+row("Identifiant",ME.code)+row("Nom",ME.name):row("Identifiant",s.code)+row("Nom",s.nom)+row("E-mail",s.email)+row("Téléphone",s.gsm)+row("Délégations",r.delegations.map(d=>d.nom).join(", "))+row("ZDA affectées",r.zda.length)+row("Exploitations prévues",fmt(prev))+row("Entretiens réalisés",fmt(real))+row("Avancement",pc(real,prev).toFixed(1)+" %")}</table></div>
++ el.innerHTML=`<div class="grid c2"><div class=card><h3>Mon profil</h3><table>${adm?row("Compte","Administrateur")+row("Double authentification",ME.totp?"Activée":"Non activée — recommandée")+(ME.contact&&ME.contact.phone?row(ME.contact.name||"Contact",ME.contact.phone):""):obs?row("Compte","Observateur (lecture seule)")+row("Identifiant",ME.code)+row("Nom",ME.name):row("Identifiant",s.code)+row("Nom",s.nom)+row("E-mail",s.email)+row("Téléphone",s.gsm)+row("Délégations",r.delegations.map(d=>d.nom).join(", "))+row("ZDA affectées",r.zda.length)+row("Exploitations prévues",fmt(prev))+row("Entretiens réalisés",fmt(real))+row("Avancement",pc(real,prev).toFixed(1)+" %")}</table></div>
+  <div class=card><h3>Changer mon mot de passe</h3>${adm?'<p style="color:var(--mu)">Le mot de passe administrateur se modifie dans la variable d’environnement <b>APP_PASSWORD</b> de l’hébergeur, ou contactez le créateur de l’application : <b><i>Jhinaoui Med</i></b></p>':`<div class=grid style="gap:10px"><label>Mot de passe actuel<input type=password id=pf0 autocomplete=current-password></label><label>Nouveau mot de passe (8 caractères min.)<input type=password id=pf1 autocomplete=new-password></label><label>Confirmer le nouveau mot de passe<input type=password id=pf2 autocomplete=new-password></label><p id=pfm style="margin:0"></p><button class="btn p" data-act="chpw">Enregistrer</button></div>`}</div></div>
+  ${adm||obs?"":`<div class=card style="margin-top:14px"><h3>Mes enquêteurs (${r.interviewers.length})</h3><div class=tw><table><tr><th>Code<th>Nom</tr>${r.interviewers.map(i=>`<tr><td>${esc(i.code)}<td>${esc(i.nom)}`).join("")}</table></div></div>`}`}
+ async function chPw(){const m=$("#pfm"),c=$("#pf0").value,n=$("#pf1").value;m.style.color="var(--rd)";
+diff --git a/static/js/core.js b/static/js/core.js
+index c7acee4..6624c4e 100644
+--- a/static/js/core.js
++++ b/static/js/core.js
+@@ -29,7 +29,7 @@ async function api(u,o={}){
+  catch(e){throw new Error("Connexion impossible")}
+  const j=await r.json().catch(()=>({}));
+  if(r.status===401&&u!="/api/login"){endSession(j.expired?"expired":"invalid");throw new Error(j.expired?msgExpired():MSG_INVALID)}
+- if(!r.ok)throw new Error(ERR_MSG[j.error]||j.error||ERR_HTTP[r.status]||"Erreur");
++ if(!r.ok){const e=new Error(ERR_MSG[j.error]||j.error||ERR_HTTP[r.status]||"Erreur");e.data=j;throw e}
+  return j}
+ 
+ /* Télécharge un PDF protégé par la session (fetch + lien temporaire) : session expirée = retour à la connexion, au lieu de télécharger une réponse d'erreur. */
+diff --git a/static/js/main.js b/static/js/main.js
+index d72ea5e..ada7e5b 100644
+--- a/static/js/main.js
++++ b/static/js/main.js
+@@ -3,8 +3,9 @@
+ 
+ $("#lf").onsubmit=async e=>{
+  e.preventDefault();const b=$("#lb");b.disabled=true;b.setAttribute("aria-busy","true");$("#lerr").textContent="";
+- try{const s=await api("/api/login",{method:"POST",body:JSON.stringify({login:$("#lg").value,password:$("#pw").value})});$("#pw").value="";enter(s)}
+- catch(x){$("#lerr").textContent=x.message;FX.pop($("#lerr"));FX.shake($(".login-card"))}
++ try{const s=await api("/api/login",{method:"POST",body:JSON.stringify({login:$("#lg").value,password:$("#pw").value,totp:$("#tp").value})});$("#pw").value="";$("#tp").value="";$("#tl").style.display="none";enter(s)}
++ catch(x){if(x.data&&x.data.totp_required){$("#tl").style.display="";$("#tp").focus()}   // administrateur avec double authentification : le serveur réclame le code
++  $("#lerr").textContent=x.message;FX.pop($("#lerr"));FX.shake($(".login-card"))}
+  finally{b.disabled=false;b.removeAttribute("aria-busy")}};
+ 
+ function enter(s){
+diff --git a/tests/js/login.test.js b/tests/js/login.test.js
+new file mode 100644
+index 0000000..155580a
+--- /dev/null
++++ b/tests/js/login.test.js
+@@ -0,0 +1,37 @@
++/* Parcours de connexion avec double authentification (static/js/main.js) dans jsdom. Lancé par tests/test_front_sort.py. */
++const {JSDOM,VirtualConsole}=require("jsdom"),fs=require("fs"),R=require("path").join(__dirname,"..","..")+"/";
++const vc=new VirtualConsole();const errs=[];vc.on("jsdomError",e=>errs.push(e.message.split("\n")[0]));
++let html=fs.readFileSync(R+"rga/templates/index.html","utf8").replace(/<script[^>]*src=[^>]*><\/script>/g,"").replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/,"").replace(/{{[A-Z_]+}}/g,"x");
++const dom=new JSDOM(html,{runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,url:"https://exemple.test/"});
++const w=dom.window;const calls=[];
++w.fetch=async(u,o={})=>{const b=o.body?JSON.parse(o.body):{};calls.push([u,b]);
++ const J=(s,j)=>({ok:s<400,status:s,json:async()=>j});
++ if(u=="/api/session")return J(200,{ok:false,idle_max:300,idle_ttl:0});
++ if(u=="/api/login"){ if(b.password!="bon")return J(401,{error:"Identifiant ou mot de passe incorrect"});
++  if(!b.totp)return J(401,{error:"Code de vérification requis",totp_required:true});
++  if(b.totp!="123456")return J(401,{error:"Code de vérification incorrect",totp_required:true});
++  return J(200,{ok:true,role:"observateur",name:"Test",code:"O01",idle_max:300,idle_ttl:300,totp:false})}
++ return J(200,{})};
++w.matchMedia=w.matchMedia||(()=>({matches:false,addEventListener(){},addListener(){}}));
++w.requestAnimationFrame=cb=>setTimeout(cb,0);
++const load=f=>{const e=w.document.createElement("script");e.textContent=fs.readFileSync(R+"static/js/"+f,"utf8");w.document.body.appendChild(e)};
++for(const f of ["theme.js","core.js","sort.js","fx.js","session.js","dashboard.js","tables.js","carto.js","account.js","notes.js","live.js","main.js"])load(f);
++const $=s=>w.document.querySelector(s),tick=()=>new Promise(r=>setTimeout(r,30));
++const submit=async()=>{$("#lf").dispatchEvent(new w.Event("submit",{cancelable:true,bubbles:true}));await tick();await tick()};
++let ok=0,bad=0;const t=(n,c)=>{c?ok++:(bad++,console.log("ÉCHEC",n))};
++(async()=>{
++ await tick();
++ t("champ code masqué au départ",$("#tl").style.display=="none");
++ $("#lg").value="admin";$("#pw").value="faux";await submit();
++ t("mauvais mot de passe : champ code toujours masqué + message générique",$("#tl").style.display=="none"&&$("#lerr").textContent=="Identifiant ou mot de passe incorrect");
++ $("#pw").value="bon";await submit();
++ t("mot de passe juste : le champ code apparaît et le message le demande",$("#tl").style.display==""&&$("#lerr").textContent=="Code de vérification requis");
++ t("le mot de passe est conservé dans le formulaire pour le 2e envoi",$("#pw").value=="bon");
++ $("#tp").value="000000";await submit();
++ t("code faux : message, champ toujours visible",$("#lerr").textContent=="Code de vérification incorrect"&&$("#tl").style.display=="");
++ $("#tp").value="123456";await submit();
++ const last=calls.filter(c=>c[0]=="/api/login").pop();
++ t("le code est bien envoyé au serveur",last[1].totp=="123456"&&last[1].login=="admin");
++ t("succès : champs vidés et champ code remasqué",$("#pw").value==""&&$("#tp").value==""&&$("#tl").style.display=="none");
++ t("aucune erreur de script",errs.length==0);if(errs.length)console.log(errs.slice(0,3));
++ console.log(`${ok} vérifications OK, ${bad} échec(s)`);process.exit(bad?1:0)})();
+diff --git a/tests/test_app.py b/tests/test_app.py
+index 446e426..c5f1cd5 100644
+--- a/tests/test_app.py
++++ b/tests/test_app.py
+@@ -741,11 +741,13 @@ class ProductionTests(unittest.TestCase):
+         with mock.patch("time.sleep"):
+             r = self.c.post("/api/login", json={"login": "admin", "password": ENV["APP_PASSWORD"]},
+                             headers={"X-Forwarded-Proto": "https"}, base_url="https://localhost")
+-        cookie = r.headers["Set-Cookie"]
+-        self.assertTrue(cookie.startswith("__Host-rga="), cookie)
+-        for flag in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"):
+-            self.assertIn(flag, cookie)
+-        self.assertNotIn("Domain", cookie)
++        cookies = r.headers.getlist("Set-Cookie")
++        for prefix in ("__Host-rga=", "__Host-rga_dev="):   # session, et cookie « appareil connu » (device.py)
++            cookie = next((c for c in cookies if c.startswith(prefix)), None)
++            self.assertIsNotNone(cookie, (prefix, cookies))
++            for flag in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"):
++                self.assertIn(flag, cookie)
++            self.assertNotIn("Domain", cookie)
+ 
+ class ConfigTests(unittest.TestCase):
+     def test_production_refuses_weak_config(self):
+diff --git a/tests/test_front_sort.py b/tests/test_front_sort.py
+index da64f11..f94d141 100644
+--- a/tests/test_front_sort.py
++++ b/tests/test_front_sort.py
+@@ -1,4 +1,4 @@
+-"""Tri par colonne côté navigateur : exécute tests/js/sort.test.js (jsdom). Ignoré si Node.js ou jsdom sont absents
++"""Comportement côté navigateur (tri des colonnes, connexion 2FA) : exécute tests/js/*.test.js (jsdom). Ignoré si Node.js ou jsdom sont absents
+ (en local : `npm install --no-save jsdom` à la racine ; la CI l'installe)."""
+ import os
+ import shutil
+@@ -25,6 +25,14 @@ class TriDesColonnes(unittest.TestCase):
+         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+         self.assertIn("0 échec", r.stdout)
+ 
++    def test_parcours_de_connexion_avec_2fa(self):
++        node = _node_et_jsdom()
++        if not node:
++            self.skipTest("Node.js + jsdom non disponibles")
++        r = subprocess.run([node, os.path.join("tests", "js", "login.test.js")], cwd=RACINE, capture_output=True, text=True, timeout=60)
++        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
++        self.assertIn("0 échec", r.stdout)
++
+     def test_page_charge_sort_js_avant_les_ecrans(self):
+         html = open(os.path.join(RACINE, "rga", "templates", "index.html"), encoding="utf-8").read()
+         self.assertIn('/static/js/sort.js?v={{V}}', html)
+diff --git a/tests/test_totp_lock.py b/tests/test_totp_lock.py
+new file mode 100644
+index 0000000..5edbc0b
+--- /dev/null
++++ b/tests/test_totp_lock.py
+@@ -0,0 +1,274 @@
++"""Double authentification de l'administrateur (TOTP) et verrou de compte « appareil connu »."""
++import time
++import unittest
++from unittest import mock
++
++from rga import totp
++from rga.config import Settings
++from tests.test_app import ENV, Base
++
++SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"   # 20 octets, base32
++KEY = totp.normalize(SECRET)
++PW = "motdepasse-admin-12"
++ALI = ("S01", "passe-ali-123")
++
++
++class TotpPur(unittest.TestCase):
++    def test_vecteurs_rfc_6238(self):   # annexe B de la RFC, SHA-1, secret « 12345678901234567890 » (6 derniers chiffres)
++        key = b"12345678901234567890"
++        for t, attendu in ((59, "287082"), (1111111109, "081804"), (1111111111, "050471"),
++                           (1234567890, "005924"), (2000000000, "279037"), (20000000000, "353130")):
++            self.assertEqual(totp.code_at(key, t // 30), attendu, t)
++
++    def test_secret_genere_et_saisie_tolerante(self):
++        s = totp.new_secret()
++        self.assertEqual((len(s), len(totp.normalize(s))), (32, 20))
++        spaced = " ".join(SECRET[i:i + 4] for i in range(0, 32, 4)).lower()
++        self.assertEqual(totp.normalize(spaced), KEY)
++        for mauvais in ("", "ABC", "1111111111111111", "pas du base32 !!"):
++            with self.assertRaises(ValueError):
++                totp.normalize(mauvais)
++
++    def test_fenetre_de_derive(self):
++        now = 1_794_744_000.0
++        step = int(now // 30)
++        for decal, attendu in ((-2, None), (-1, step - 1), (0, step), (1, step + 1), (2, None)):
++            self.assertEqual(totp.verify(KEY, totp.code_at(KEY, step + decal), now), attendu, decal)
++
++    def test_rejeu_et_formats(self):
++        now = 1_794_744_000.0
++        step = int(now // 30)
++        code = totp.code_at(KEY, step)
++        self.assertEqual(totp.verify(KEY, code, now, last_step=step - 1), step)
++        self.assertIsNone(totp.verify(KEY, code, now, last_step=step))        # déjà utilisé
++        self.assertEqual(totp.verify(KEY, code[:3] + " " + code[3:], now), step)   # espace toléré
++        for mauvais in ("", "12345", "1234567", "abcdef", None):
++            self.assertIsNone(totp.verify(KEY, mauvais, now))
++
++    def test_uri_otpauth(self):
++        u = totp.uri(SECRET, "admin", "RGA Nabeul")
++        self.assertTrue(u.startswith("otpauth://totp/RGA%20Nabeul%3Aadmin?"))
++        self.assertIn("secret=" + SECRET, u)
++        self.assertIn("digits=6", u)
++
++
++class Configuration(unittest.TestCase):
++    def test_secret_valide_ou_refuse_au_demarrage(self):
++        self.assertEqual(Settings(dict(ENV, ADMIN_TOTP_SECRET=SECRET), False).admin_totp_key, KEY)
++        self.assertIsNone(Settings(dict(ENV), False).admin_totp_key)
++        with self.assertRaises(RuntimeError) as cm:
++            Settings(dict(ENV, ADMIN_TOTP_SECRET="n'importe quoi"), False)
++        self.assertIn("ADMIN_TOTP_SECRET", str(cm.exception))
++
++
++class Admin2FA(Base):
++    env = dict(ENV, ADMIN_TOTP_SECRET=SECRET)
++
++    def code(self, decal=0):
++        return totp.code_at(KEY, int(self.t // 30) + decal)
++
++    def login2(self, c=None, pw=PW, code=None, ip="10.0.0.1"):
++        d = {"login": "admin", "password": pw}
++        if code is not None:
++            d["totp"] = code
++        return (c or self.c).post("/api/login", json=d, environ_overrides={"REMOTE_ADDR": ip})
++
++    def test_sans_code_pas_de_session(self):
++        r = self.login2()
++        self.assertEqual((r.status_code, r.get_json()["totp_required"]), (401, True))
++        self.assertFalse(self.c.get("/api/session").get_json()["ok"])
++        self.assertEqual(self.c.get("/api/export").status_code, 401)
++
++    def test_bon_code_ouvre_la_session_et_l_etat_est_expose(self):
++        r = self.login2(code=self.code())
++        self.assertEqual(r.status_code, 200)
++        self.assertEqual((r.get_json()["role"], r.get_json()["totp"]), ("admin", True))
++        self.assertEqual(self.c.get("/api/export").status_code, 200)
++
++    def test_mauvais_mot_de_passe_ne_revele_rien(self):   # pas de « totp_required » : on ne confirme pas que le mot de passe est juste
++        r = self.login2(pw="faux", code=self.code())
++        self.assertEqual((r.status_code, r.get_json()), (401, {"error": "Identifiant ou mot de passe incorrect"}))
++        r = self.login2(pw="faux")
++        self.assertNotIn("totp_required", r.get_json())
++
++    def test_mauvais_code_refuse_et_compte(self):
++        for _ in range(5):
++            r = self.login2(code="000000")
++            self.assertEqual((r.status_code, r.get_json()["error"]), (401, "Code de vérification incorrect"))
++        self.assertEqual(self.login2(code=self.code()).status_code, 429)   # couple (IP, admin) verrouillé après 5 échecs
++
++    def test_demander_le_code_n_est_pas_un_echec(self):
++        for _ in range(12):
++            self.assertEqual(self.login2().status_code, 401)
++        self.assertEqual(self.login2(code=self.code()).status_code, 200)
++
++    def test_un_code_ne_sert_qu_une_fois(self):
++        c = self.code()
++        self.assertEqual(self.login2(code=c).status_code, 200)
++        self.c.post("/api/logout", json={})
++        self.assertEqual(self.login2(c=self.app.test_client(), code=c, ip="10.0.0.2").status_code, 401)   # rejeu refusé
++        self.t += 30                                                                                    # code suivant : accepté
++        self.assertEqual(self.login2(c=self.app.test_client(), code=self.code(), ip="10.0.0.3").status_code, 200)
++
++    def test_derive_d_horloge_toleree_mais_pas_plus(self):
++        self.assertEqual(self.login2(code=self.code(-1)).status_code, 200)
++        self.assertEqual(self.login2(c=self.app.test_client(), code=self.code(-2), ip="10.0.0.2").status_code, 401)
++
++    def test_codes_devines_par_un_attaquant_qui_connait_le_mot_de_passe(self):
++        for i in range(10):   # 10 codes faux depuis 10 IP différentes : plus aucun essai, même avec le BON code
++            self.login2(code="000000", ip="10.1.0.%d" % i)
++        r = self.login2(code=self.code(), ip="10.1.1.1")
++        self.assertEqual(r.status_code, 429)
++
++    def test_les_autres_comptes_ne_sont_pas_concernes(self):
++        r = self.login(self.app.test_client(), *ALI)
++        self.assertEqual((r.status_code, r.get_json()["role"]), (200, "superviseur"))
++        self.assertNotIn("totp", r.get_json())
++
++    def test_journal(self):
++        with self.assertLogs(self.app.logger, "INFO") as cm:
++            self.login2()
++            self.login2(code="000000")
++            self.login2(code=self.code())
++        s = "\n".join(cm.output)
++        self.assertIn("login_2fa_requis", s)
++        self.assertIn("cause=code_2fa", s)
++        self.assertIn("2fa=oui", s)
++        self.assertNotIn("000000", s)
++
++
++class SansDoubleAuthentification(Base):
++    def test_comportement_inchange(self):
++        r = self.login()
++        self.assertEqual((r.status_code, r.get_json()["totp"]), (200, False))
++
++
++class VerrouDeCompte(Base):
++    """Avant : 4 IP × 5 échecs bloquaient l'administrateur pour tout le monde, même avec le bon mot de passe."""
++
++    def attaque(self, ident="admin", ips=4, par_ip=5, reseau=9):
++        for i in range(ips):
++            for _ in range(par_ip):
++                self.app.test_client().post("/api/login", json={"login": ident, "password": "faux"},
++                                            environ_overrides={"REMOTE_ADDR": "10.%d.%d.1" % (reseau, i)})
++
++    def tenter(self, c, ident, pw, ip="10.7.7.7"):
++        return c.post("/api/login", json={"login": ident, "password": pw}, environ_overrides={"REMOTE_ADDR": ip})
++
++    def test_appareil_connu_n_est_pas_bloque_par_l_attaque(self):
++        legitime = self.app.test_client()
++        self.assertEqual(self.tenter(legitime, "admin", PW, "10.5.5.5").status_code, 200)   # reçoit le cookie
++        legitime.post("/api/logout", json={})
++        self.attaque()
++        self.assertEqual(self.tenter(self.app.test_client(), "admin", PW).status_code, 429)  # inconnu : verrou intact
++        self.assertEqual(self.tenter(legitime, "admin", PW).status_code, 200)                # appareil connu : passe
++
++    def test_pareil_pour_un_superviseur(self):
++        c = self.app.test_client()
++        self.assertEqual(self.tenter(c, *ALI).status_code, 200)
++        c.post("/api/logout", json={})
++        self.attaque("S01")
++        self.assertEqual(self.tenter(self.app.test_client(), *ALI).status_code, 429)
++        self.assertEqual(self.tenter(c, *ALI).status_code, 200)
++
++    def test_le_cookie_ne_remplace_pas_le_mot_de_passe(self):
++        c = self.app.test_client()
++        self.tenter(c, "admin", PW, "10.5.5.5")
++        c.post("/api/logout", json={})
++        r = self.tenter(c, "admin", "faux")
++        self.assertEqual(r.status_code, 401)
++
++    def test_cookie_d_un_autre_compte_inutile(self):
++        c = self.app.test_client()
++        self.tenter(c, *ALI)
++        c.post("/api/logout", json={})
++        self.attaque()   # admin verrouillé
++        self.assertEqual(self.tenter(c, "admin", PW).status_code, 429)   # le cookie de S01 ne vaut rien pour « admin »
++
++    def test_cookie_invalide_apres_changement_de_mot_de_passe(self):
++        c = self.app.test_client()
++        self.tenter(c, *ALI)
++        c.post("/api/logout", json={})
++        adm = self.app.test_client()
++        self.login(adm)
++        self.assertEqual(adm.post("/api/users/S01/password", json={"password": "nouveau-passe-456"}).status_code, 200)
++        self.attaque("S01")
++        self.assertEqual(self.tenter(c, "S01", "nouveau-passe-456").status_code, 429)   # ancien cookie lié à l'ancien mot de passe
++
++    def test_cookie_falsifie_ou_expire(self):
++        c = self.app.test_client()
++        self.tenter(c, "admin", PW, "10.5.5.5")
++        c.post("/api/logout", json={})
++        valeur = c.get_cookie("rga_dev").value
++        self.attaque()
++        pirate = self.app.test_client()
++        pirate.set_cookie("rga_dev", valeur[:-3] + ("AAA" if not valeur.endswith("AAA") else "BBB"))
++        self.assertEqual(self.tenter(pirate, "admin", PW).status_code, 429)            # signature altérée : inconnu
++        self.assertEqual(self.tenter(c, "admin", PW).status_code, 200)                 # contrôle : le vrai cookie passe
++        c.post("/api/logout", json={})
++        self.attaque(reseau=8)   # le succès ci-dessus a remis à zéro le compteur du compte : nouvelle attaque, depuis d'autres IP
++        plus_tard = time.time() + 31 * 86400    # itsdangerous date le jeton avec l'heure réelle (pas clock.now)
++        with mock.patch("itsdangerous.timed.time", mock.Mock(time=lambda: plus_tard)):
++            self.assertEqual(self.tenter(c, "admin", PW).status_code, 429)             # au-delà de 30 jours : expiré
++
++    def test_les_echecs_d_un_appareil_connu_ne_comptent_pas_dans_le_verrou_de_compte(self):
++        c = self.app.test_client()
++        self.tenter(c, "admin", PW, "10.5.5.5")
++        for i in range(25):   # 25 fautes de frappe depuis 25 IP différentes
++            self.tenter(c, "admin", "faux", "10.6.%d.1" % i)
++        self.assertEqual(self.tenter(self.app.test_client(), "admin", PW, "10.8.8.8").status_code, 200)
++
++    def test_les_limites_par_ip_restent_actives_pour_un_appareil_connu(self):
++        c = self.app.test_client()
++        self.tenter(c, "admin", PW, "10.5.5.5")
++        for _ in range(5):
++            self.tenter(c, "admin", "faux", "10.5.5.5")
++        self.assertEqual(self.tenter(c, "admin", PW, "10.5.5.5").status_code, 429)
++
++    def test_attaque_sans_cookie_inchangee(self):   # sans appareil connu, le verrou de compte protège toujours
++        self.attaque()
++        self.assertEqual(self.tenter(self.app.test_client(), "admin", PW).status_code, 429)
++        self.assertEqual(self.tenter(self.app.test_client(), *ALI).status_code, 200)   # un autre compte n'est pas touché
++
++    def test_cookie_http_only_samesite(self):
++        c = self.app.test_client()
++        r = self.tenter(c, "admin", PW)
++        cookie = next(x for x in r.headers.getlist("Set-Cookie") if x.startswith("rga_dev="))
++        for flag in ("HttpOnly", "SameSite=Lax", "Path=/", "Max-Age=%d" % (30 * 86400)):
++            self.assertIn(flag, cookie)
++
++
++if __name__ == "__main__":
++    unittest.main()
++
++
++class ScriptDeConfiguration(unittest.TestCase):
++    def _lancer(self, argv, codes):
++        import importlib.util
++        import os
++        spec = importlib.util.spec_from_file_location("totp_setup", os.path.join(os.path.dirname(__file__), "..", "scripts", "totp_setup.py"))
++        m = importlib.util.module_from_spec(spec)
++        spec.loader.exec_module(m)
++        lignes, reponses = [], iter(codes)
++        rc = m.main(argv, ask=lambda _: next(reponses), now=lambda: 1_794_744_000.0, out=lignes.append)
++        return rc, "\n".join(lignes)
++
++    def test_secret_existant_bon_code(self):
++        bon = totp.code_at(KEY, int(1_794_744_000.0 // 30))
++        rc, sortie = self._lancer(["--secret", SECRET], [bon])
++        self.assertEqual(rc, 0)
++        self.assertIn("ADMIN_TOTP_SECRET=" + SECRET, sortie)
++        self.assertIn("otpauth://totp/", sortie)
++
++    def test_trois_codes_faux_ne_valident_rien(self):
++        rc, sortie = self._lancer(["--secret", SECRET], ["000000", "111111", "222222"])
++        self.assertEqual(rc, 1)
++        self.assertNotIn("ADMIN_TOTP_SECRET=", sortie)
++
++    def test_secret_invalide(self):
++        self.assertEqual(self._lancer(["--secret", "pas valide"], [])[0], 2)
++
++    def test_generation_sans_verification(self):
++        rc, sortie = self._lancer(["--no-check"], [])
++        self.assertEqual(rc, 0)
++        self.assertRegex(sortie, r"ADMIN_TOTP_SECRET=[A-Z2-7]{32}")
+-- 
+2.43.0
+
+
+From d8281330548ae89b55e2be7b3f9112fe39ce51c9 Mon Sep 17 00:00:00 2001
+From: Audit <audit@example.invalid>
+Date: Sat, 12 Dec 2026 13:17:50 +0000
+Subject: [PATCH 4/4] =?UTF-8?q?Piste=20d'audit=20des=20saisies=20:=20journ?=
+ =?UTF-8?q?al=20en=20lecture=20seule=20(cr=C3=A9ation,=20modification,=20s?=
+ =?UTF-8?q?uppression),=20onglet=20Journal=20pour=20l'administrateur,=20ex?=
+ =?UTF-8?q?port=20Excel,=20API=20filtr=C3=A9e?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ README.md                  |  23 +++-
+ rga/audit.py               |  97 ++++++++++++++
+ rga/db.py                  |   3 +
+ rga/routes/__init__.py     |   3 +-
+ rga/routes/admin_routes.py |  13 +-
+ rga/routes/audit_routes.py |  49 +++++++
+ rga/routes/data_routes.py  |  29 ++++-
+ rga/templates/index.html   |   5 +-
+ static/js/core.js          |   2 +-
+ static/js/fx.js            |   2 +-
+ static/js/journal.js       |  37 ++++++
+ static/js/live.js          |   2 +-
+ static/js/main.js          |   5 +-
+ tests/fakes.py             |  21 +++
+ tests/js/journal.test.js   |  56 ++++++++
+ tests/test_audit.py        | 261 +++++++++++++++++++++++++++++++++++++
+ tests/test_front_sort.py   |  15 +++
+ 17 files changed, 604 insertions(+), 19 deletions(-)
+ create mode 100644 rga/audit.py
+ create mode 100644 rga/routes/audit_routes.py
+ create mode 100644 static/js/journal.js
+ create mode 100644 tests/js/journal.test.js
+ create mode 100644 tests/test_audit.py
+
+diff --git a/README.md b/README.md
+index 098f02b..e6949c5 100644
+--- a/README.md
++++ b/README.md
+@@ -18,6 +18,7 @@ rga/
+   device.py             cookie « appareil connu » (verrou de compte)
+   validation.py         validation des lignes suivi / affectation (dates, délégation de la ZDA, affectations)
+   integrity.py          contrôle d'intégrité des données existantes (lecture seule, `scripts/check_integrity.py`)
++  audit.py              piste d'audit des saisies (qui a créé / modifié / supprimé quoi) ; consultation : routes/audit_routes.py
+   notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
+   pdf.py                PDF des notes (ReportLab)
+   report.py             rapport PDF d'avancement par délégation (calculs jour/semaine/mois + graphiques ReportLab)
+@@ -26,14 +27,14 @@ rga/
+   errors.py             erreurs JSON (API) et vraie page 404
+   templates/index.html  gabarit de la page d'accueil (SEO)
+   rev.py                numéro de révision des données (temps réel)
+-  routes/               auth_routes, data_routes, admin_routes, live_routes, notes_routes, manual_routes, carto_routes, report_routes, site_routes
++  routes/               auth_routes, data_routes, admin_routes, audit_routes, live_routes, notes_routes, manual_routes, carto_routes, report_routes, site_routes
+ static/
+   css/app.css
+-  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, carto (carte), notes (menu Note), live (temps réel), main
++  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), sort (tri des colonnes), dashboard, tables, account, journal (piste d'audit), carto (carte), notes (menu Note), live (temps réel), main
+   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
+ scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
+ scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
+-tests/                  229 tests, sans MongoDB ni réseau (python -m unittest discover -s tests -t .)
++tests/                  290 tests, sans MongoDB ni réseau (python -m unittest discover -s tests -t .)
+ render.yaml             blueprint Render (optionnel)
+ ```
+ 
+@@ -97,6 +98,22 @@ le verrou de compte ne le concerne plus. Un attaquant n'a pas ce cookie, pour lu
+ - Il devient invalide si le mot de passe change (réinitialisation, changement), si `SECRET_KEY` change, ou après 30 jours.
+ - Premier accès depuis un nouvel appareil **pendant** une attaque : refusé (429) jusqu'à la fin du verrou (5 min). C'est le compromis assumé.
+ 
++## Tri des colonnes
++
++Dans tous les tableaux, un clic (ou Entrée / Espace au clavier) sur un en-tête trie : croissant, puis décroissant, puis ordre d'origine. Le tri comprend les nombres (`1 250`), les pourcentages, les dates `jj/mm/aaaa` et le texte (sans tenir compte de la casse ni des accents) ; les cellules vides restent en dernier.
++Dans « Suivi journalier » et « Affectations », il s'applique à **toutes** les lignes, pas seulement aux 200 affichées, et se combine avec la recherche. Il est conservé quand l'écran se rafraîchit.
++Tests : `npm install --no-save jsdom` (une fois, à la racine) ; la suite habituelle exécute alors les tests du front avec Node (ignorés si Node ou jsdom sont absents).
++
++## Piste d'audit des saisies
++
++Chaque création, modification ou suppression d'une ligne de **suivi** ou d'**affectation** (saisie simple, groupée, ou faite par l'administrateur) ajoute une entrée dans la collection MongoDB `audit` : date (UTC), compte et rôle de l'auteur, action, feuille, identifiant de la ligne et valeurs concernées (création : valeurs saisies ; modification : seulement les champs changés, `avant → après` ; suppression : la ligne supprimée est conservée). Une saisie groupée partage un même identifiant de lot (`batch`). Une modification qui ne change aucune valeur, un refus (403, 400…) ou une erreur ne laissent aucune entrée.
++
++- **Consultation** : onglet **Journal** (administrateur uniquement) avec filtres feuille / action / compte et « Afficher plus » ; API `GET /api/audit?sheet=&action=&actor=&ref=&limit=&before=` ; feuille **Journal** dans l'export Excel (les 50 000 entrées les plus récentes).
++- **Lecture seule** : l'application ne modifie ni ne supprime jamais une entrée. Pour une garantie plus forte, donner à l'utilisateur MongoDB de l'application un rôle sans `update`/`remove` sur `audit`.
++- Les lignes portent aussi `created_by`, `created_at`, `updated_by`, `updated_at` (jamais envoyés au navigateur ni exportés dans les feuilles de données).
++- **Limite connue** : l'entrée est écrite juste après la ligne, sans transaction. Si MongoDB tombe entre les deux, la saisie est conservée et l'entrée complète est écrite dans les journaux de l'application (`audit_ecriture_echec`, niveau ERROR) pour qu'aucune trace ne se perde en silence.
++- **Volume** : environ 300 octets par entrée ; archiver ou purger périodiquement (export puis suppression directe dans MongoDB).
++
+ ## Contrôles de cohérence des saisies
+ 
+ Appliqués par le serveur (jamais seulement par l'interface), à l'ajout comme à la modification :
+diff --git a/rga/audit.py b/rga/audit.py
+new file mode 100644
+index 0000000..3cc1712
+--- /dev/null
++++ b/rga/audit.py
+@@ -0,0 +1,97 @@
++"""Piste d'audit des saisies (suivi, affectations) : qui a créé, modifié ou supprimé quoi, et quand.
++
++Chaque écriture ajoute UNE entrée dans la collection `audit` (l'application ne la modifie ni ne la supprime jamais) :
++    at (UTC) · actor (code du compte : S01…, admin) · actor_name · role · action (create | update | delete) · sheet · ref (id de la ligne)
++    · create : `after` (valeurs saisies) · delete : `before` (valeurs supprimées) · update : `changes` {champ: [avant, après]}
++    · batch : identifiant commun aux lignes d'une même saisie groupée.
++Les lignes elles-mêmes portent aussi created_by / created_at / updated_by / updated_at (jamais envoyés au navigateur ni exportés
++dans les feuilles de données : seul le journal les détaille).
++
++Limite connue : l'entrée est écrite APRÈS la ligne (pas de transaction multi-documents). Si cette écriture échoue (MongoDB
++indisponible entre les deux), la modification est conservée et l'entrée complète est écrite dans les journaux de l'application
++(`audit_ecriture_echec`, ERROR), pour qu'aucune trace ne se perde en silence.
++"""
++import datetime as dt
++import json
++import uuid
++
++from flask import current_app, session
++from pymongo.errors import PyMongoError
++
++from . import clock
++from .ctx import db
++from .validation import SHEETS
++
++ACTIONS = ("create", "update", "delete")
++ACTIONS_FR = {"create": "Création", "update": "Modification", "delete": "Suppression"}
++
++
++def now_utc():
++    return dt.datetime.fromtimestamp(clock.now(), dt.timezone.utc).replace(tzinfo=None)   # comme les dates BSON : UTC, sans fuseau
++
++
++def actor():
++    """(code, nom, rôle) du compte connecté. Seuls l'administrateur et les superviseurs peuvent écrire."""
++    if session.get("role") == "superviseur":
++        return session.get("sup"), session.get("name"), "superviseur"
++    return "admin", "Administrateur", "admin"
++
++
++def new_batch():
++    return uuid.uuid4().hex[:12]
++
++
++def stamp_new(doc):
++    code, t = actor()[0], now_utc()
++    doc.update(created_by=code, created_at=t, updated_by=code, updated_at=t)
++
++
++def stamp_update(doc):
++    doc.update(updated_by=actor()[0], updated_at=now_utc())
++
++
++def _plain(v):
++    if isinstance(v, dt.datetime):
++        return v.date().isoformat() if v.time() == dt.time(0) else v.isoformat()
++    return v.isoformat() if isinstance(v, dt.date) else v
++
++
++def snapshot(sheet, doc):
++    """Valeurs métier d'une ligne (colonnes de la feuille seulement), en types simples (dates ISO)."""
++    return {c: _plain(doc.get(c)) for c in SHEETS[sheet]["cols"]}
++
++
++def entry(action, sheet, ref, before=None, after=None, batch=None):
++    """Entrée de journal, ou None si une modification ne change aucune valeur."""
++    code, name, role = actor()
++    e = {"at": now_utc(), "actor": code, "actor_name": name, "role": role, "action": action, "sheet": sheet, "ref": str(ref)}
++    if batch:
++        e["batch"] = batch
++    if action == "create":
++        e["after"] = snapshot(sheet, after)
++    elif action == "delete":
++        e["before"] = snapshot(sheet, before)
++    else:
++        b, a = snapshot(sheet, before), snapshot(sheet, after)
++        e["changes"] = {k: [b[k], a[k]] for k in a if b[k] != a[k]}
++        if not e["changes"]:
++            return None
++    return e
++
++
++def record(entries):
++    """Écrit les entrées (liste, éventuellement avec des None). Ne lève jamais : voir « limite connue » en tête de module."""
++    entries = [e for e in entries if e]
++    if not entries:
++        return
++    try:
++        db.audit.insert_many(entries)
++    except PyMongoError as exc:
++        current_app.logger.error("audit_ecriture_echec erreur=%s entrees=%s", exc, json.dumps(entries, default=str, ensure_ascii=False))
++
++
++def summary(e):
++    """Résumé lisible d'une entrée (export Excel) : « ZDA=101 ; nbre_Entretien=4 » ou « nbre_Entretien : 4 → 9 »."""
++    if e.get("changes") is not None:
++        return " ; ".join(f"{k} : {'∅' if a is None else a} → {'∅' if b is None else b}" for k, (a, b) in e["changes"].items())
++    return " ; ".join(f"{k}={v}" for k, v in (e.get("after") or e.get("before") or {}).items())
+diff --git a/rga/db.py b/rga/db.py
+index c15b2e3..c0c0873 100644
+--- a/rga/db.py
++++ b/rga/db.py
+@@ -26,6 +26,9 @@ def ensure_indexes(db):
+     db.notes.create_index([("mois", ASCENDING), ("role", ASCENDING), ("cle", ASCENDING)], unique=True, name="uniq_note_mois_role_cle")
+     # Historique des notes (journal en ajout seul : une entrée par création, modification ou suppression)
+     db.notes_history.create_index([("mois", ASCENDING), ("role", ASCENDING), ("cle", ASCENDING), ("changedAt", DESCENDING)], name="idx_notes_history")
++    # Piste d'audit des saisies (ajout seul) : consultation par ligne et par auteur, du plus récent au plus ancien
++    db.audit.create_index([("ref", ASCENDING), ("_id", DESCENDING)], name="idx_audit_ref")
++    db.audit.create_index([("actor", ASCENDING), ("_id", DESCENDING)], name="idx_audit_actor")
+     # Filet de sécurité contre les doublons (saisies simultanées) : une seule ligne par date + ZDA + enquêteur.
+     # Séparé des autres index : s'il existe déjà des doublons en base, il ne peut pas être créé ; la vérification
+     # applicative (validation.check_unique_suivi) continue alors de s'appliquer et un avertissement est journalisé.
+diff --git a/rga/routes/__init__.py b/rga/routes/__init__.py
+index e22f965..369436e 100644
+--- a/rga/routes/__init__.py
++++ b/rga/routes/__init__.py
+@@ -1,4 +1,5 @@
+ from .admin_routes import bp as admin_bp
++from .audit_routes import bp as audit_bp
+ from .auth_routes import bp as auth_bp
+ from .carto_routes import bp as carto_bp
+ from .data_routes import bp as data_bp
+@@ -11,5 +12,5 @@ from .site_routes import bp as site_bp
+ 
+ def register_routes(app):
+     # Ordre : les routes statiques (/api/login, /api/users…) priment de toute façon sur /api/<name>.
+-    for bp in (site_bp, auth_bp, admin_bp, live_bp, notes_bp, manual_bp, carto_bp, report_bp, data_bp):
++    for bp in (site_bp, auth_bp, admin_bp, audit_bp, live_bp, notes_bp, manual_bp, carto_bp, report_bp, data_bp):
+         app.register_blueprint(bp)
+diff --git a/rga/routes/admin_routes.py b/rga/routes/admin_routes.py
+index f954365..b875ce2 100644
+--- a/rga/routes/admin_routes.py
++++ b/rga/routes/admin_routes.py
+@@ -1,24 +1,29 @@
+ """Administration : comptes superviseurs et export Excel."""
++import datetime as dt
+ import io
+ import secrets
+ 
+ from flask import Blueprint, jsonify, send_file
+-from pymongo import ASCENDING
++from pymongo import ASCENDING, DESCENDING
+ from werkzeug.security import generate_password_hash
+ 
+ from pymongo.errors import DuplicateKeyError
+ 
++from ..audit import ACTIONS_FR, summary
+ from ..auth import admin, set_user_hash
+ from ..ctx import cfg, db
+ from ..db import CI
+ from ..exc import ValidationError
+ from .. import clock
+ from ..http import body
++from ..notes import TUNIS
+ from ..validation import SHEETS
+ from .data_routes import read_ref
+ 
+ bp = Blueprint("admin", __name__)
+ 
++EXPORT_AUDIT_MAX = 50000   # entrées du journal exportées (les plus récentes) : borne la mémoire du classeur
++
+ 
+ @bp.get("/api/users")
+ @admin
+@@ -143,6 +148,12 @@ def export():
+             ws.append([r.get(c) for c in sheet["cols"]])
+             ws.cell(ws.max_row, 1).number_format = "dd/mm/yyyy"
+             _as_text(ws)
++    ws = wb.create_sheet("Journal")   # piste d'audit : qui a créé / modifié / supprimé quoi (les plus récentes d'abord)
++    ws.append(["Date (heure de Tunis)", "Compte", "Nom", "Action", "Feuille", "Ligne", "Détail"])
++    for e in db.audit.find({}).sort("_id", DESCENDING).limit(EXPORT_AUDIT_MAX):
++        quand = e["at"].replace(tzinfo=dt.timezone.utc).astimezone(TUNIS).strftime("%d/%m/%Y %H:%M:%S")
++        ws.append([quand, e.get("actor"), e.get("actor_name"), ACTIONS_FR.get(e.get("action"), e.get("action")), e.get("sheet"), e.get("ref"), summary(e)])
++        _as_text(ws)
+     for name, rows in read_ref().items():
+         ws = wb.create_sheet("ref_" + name)
+         if rows:
+diff --git a/rga/routes/audit_routes.py b/rga/routes/audit_routes.py
+new file mode 100644
+index 0000000..995b1ee
+--- /dev/null
++++ b/rga/routes/audit_routes.py
+@@ -0,0 +1,49 @@
++"""Consultation de la piste d'audit des saisies (administrateur uniquement, lecture seule)."""
++from flask import Blueprint, jsonify, request
++from pymongo import DESCENDING
++
++from ..audit import ACTIONS
++from ..auth import admin
++from ..ctx import db
++from ..validation import SHEETS
++from .data_routes import to_oid
++
++bp = Blueprint("audit", __name__)
++
++DEFAULT_LIMIT, MAX_LIMIT = 100, 500
++
++
++def present(e):
++    out = {"id": str(e["_id"]), "at": e["at"].isoformat() + "Z", "actor": e.get("actor"), "actor_name": e.get("actor_name"),
++           "role": e.get("role"), "action": e.get("action"), "sheet": e.get("sheet"), "ref": e.get("ref")}
++    for k in ("batch", "before", "after", "changes"):
++        if k in e:
++            out[k] = e[k]
++    return out
++
++
++@bp.get("/api/audit")
++@admin
++def audit_list():
++    """Entrées les plus récentes d'abord. Filtres : sheet, action, actor (code), ref (id de la ligne). Pagination : `before` = `next`
++    de la page précédente. Les valeurs des filtres sont comparées telles quelles (jamais interprétées comme un opérateur MongoDB)."""
++    q = request.args
++    flt = {}
++    if q.get("sheet") in SHEETS:
++        flt["sheet"] = q["sheet"]
++    if q.get("action") in ACTIONS:
++        flt["action"] = q["action"]
++    if q.get("actor"):
++        flt["actor"] = q["actor"][:32]
++    if q.get("ref"):
++        flt["ref"] = q["ref"][:32]
++    if q.get("before"):
++        flt["_id"] = {"$lt": to_oid(q["before"])}
++    try:
++        limit = min(MAX_LIMIT, max(1, int(q.get("limit", DEFAULT_LIMIT))))
++    except ValueError:
++        limit = DEFAULT_LIMIT
++    rows = list(db.audit.find(flt).sort("_id", DESCENDING).limit(limit + 1))
++    more = len(rows) > limit
++    rows = rows[:limit]
++    return jsonify(items=[present(e) for e in rows], next=str(rows[-1]["_id"]) if more else None)
+diff --git a/rga/routes/data_routes.py b/rga/routes/data_routes.py
+index 699f739..013ef4e 100644
+--- a/rga/routes/data_routes.py
++++ b/rga/routes/data_routes.py
+@@ -2,13 +2,13 @@
+ from bson import ObjectId
+ from bson.errors import InvalidId
+ from flask import Blueprint, abort, current_app, jsonify, session
+-from pymongo import ASCENDING
++from pymongo import ASCENDING, ReturnDocument
+ from pymongo.errors import BulkWriteError, DuplicateKeyError
+ 
+ import datetime as dt
+ from collections import Counter
+ 
+-from .. import rev
++from .. import audit, rev
+ from ..auth import auth, mine
+ from ..ctx import db
+ from ..exc import ValidationError
+@@ -121,6 +121,8 @@ def add_multi():
+         raise ValidationError(f"Saisissez entre 1 et {MAX_MULTI} enquêteurs")
+     guard("suivi")
+     docs = [to_doc("suivi", v) for v in validate_suivi_lines(d, lignes, mine())]
++    for x in docs:
++        audit.stamp_new(x)
+     try:
+         db.suivi.insert_many(docs)
+     except BulkWriteError as e:
+@@ -132,6 +134,8 @@ def add_multi():
+         if any(w.get("code") == 11000 for w in e.details.get("writeErrors", [])):
+             raise ValidationError("Une saisie existe déjà pour l’un de ces enquêteurs à cette date et pour cette ZDA")
+         raise
++    batch = audit.new_batch()
++    audit.record([audit.entry("create", "suivi", x["_id"], after=x, batch=batch) for x in docs])
+     rev.bump()
+     return jsonify(ok=True, n=len(docs))
+ 
+@@ -161,7 +165,10 @@ def add_affectation_multi():
+         check_affectation(vals, memo)   # ZDA du référentiel, délégation de cette ZDA, superviseur existant
+         vus.add(vals[3])
+         docs.append(to_doc("affectation", vals))
++        audit.stamp_new(docs[-1])
+     db.affectation.insert_many(docs)
++    batch = audit.new_batch()
++    audit.record([audit.entry("create", "affectation", x["_id"], after=x, batch=batch) for x in docs])
+     rev.bump()
+     return jsonify(ok=True, n=len(docs))
+ 
+@@ -178,10 +185,13 @@ def add(name):
+         check_unique_suivi(vals)
+     else:
+         check_affectation(vals)
++    doc = to_doc(name, vals)
++    audit.stamp_new(doc)
+     try:
+-        res = db[name].insert_one(to_doc(name, vals))
++        res = db[name].insert_one(doc)
+     except DuplicateKeyError:   # saisie concurrente (index unique du suivi)
+         raise ValidationError(DUP_MSG.format(vals[3]))
++    audit.record([audit.entry("create", name, res.inserted_id, after=doc)])
+     rev.bump()
+     return jsonify(ok=True, id=str(res.inserted_id))
+ 
+@@ -199,12 +209,15 @@ def edit(name, rid):
+         check_unique_suivi(vals, exclude=oid)   # la ligne modifiée ne compte pas comme doublon d'elle-même
+     else:
+         check_affectation(vals)
+-    try:
+-        matched = db[name].update_one({"_id": oid}, {"$set": to_doc(name, vals)}).matched_count
++    doc = to_doc(name, vals)
++    audit.stamp_update(doc)
++    try:   # find_one_and_update : l'instantané « avant » est pris atomiquement avec la modification (pas de lecture séparée)
++        before = db[name].find_one_and_update({"_id": oid}, {"$set": doc}, return_document=ReturnDocument.BEFORE)
+     except DuplicateKeyError:
+         raise ValidationError(DUP_MSG.format(vals[3]))
+-    if not matched:
++    if before is None:
+         return jsonify(error="Inconnu"), 404
++    audit.record([audit.entry("update", name, oid, before=before, after=doc)])
+     rev.bump()
+     return jsonify(ok=True)
+ 
+@@ -216,6 +229,8 @@ def delete(name, rid):
+         return jsonify(error="Inconnu"), 404
+     oid = to_oid(rid)
+     guard(name, oid)
+-    db[name].delete_one({"_id": oid})
++    before = db[name].find_one_and_delete({"_id": oid})   # la ligne supprimée est conservée dans le journal
++    if before:
++        audit.record([audit.entry("delete", name, oid, before=before)])
+     rev.bump()
+     return jsonify(ok=True)
+diff --git a/rga/templates/index.html b/rga/templates/index.html
+index cc6c985..6a23eb4 100644
+--- a/rga/templates/index.html
++++ b/rga/templates/index.html
+@@ -35,6 +35,7 @@
+ <script src="/static/js/tables.js?v={{V}}" defer></script>
+ <script src="/static/js/carto.js?v={{V}}" defer></script>
+ <script src="/static/js/account.js?v={{V}}" defer></script>
++<script src="/static/js/journal.js?v={{V}}" defer></script>
+ <script src="/static/js/notes.js?v={{V}}" defer></script>
+ <script src="/static/js/live.js?v={{V}}" defer></script>
+ <script src="/static/js/main.js?v={{V}}" defer></script>
+@@ -68,7 +69,7 @@
+ </main>
+ 
+ <div id="app" hidden>
+-<header><div class="brand"><img class="logo" src="/static/assets/logo.png" alt="Logo RGA" width="77" height="83" decoding="async"><p class="h1">RGA NABEUL</p></div><nav aria-label="Navigation principale"><span class="nav-pill" aria-hidden="true"></span><button data-v="dash" class="on" aria-current="page"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="8" height="9" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="12" width="8" height="9" rx="1.5"/><rect x="3" y="16" width="8" height="5" rx="1.5"/></svg><span class="nl">Tableau de bord</span><span class="ns" aria-hidden="true">Tableau</span></button><button data-v="carto"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7z"/><path d="M9 4v13M15 7v13"/></svg><span class="nl">Cartographie</span><span class="ns" aria-hidden="true">Carte</span></button><button data-v="suivi" data-roles="admin superviseur"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span class="nl">Suivi journalier</span><span class="ns" aria-hidden="true">Suivi</span></button><button data-v="affectation" class="adm"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16.5 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.4c2 .7 3 2.6 3 5.6"/></svg><span class="nl">Affectations</span><span class="ns" aria-hidden="true">Affectations</span></button><button data-v="comptes" class="adm"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></svg><span class="nl">Comptes</span><span class="ns" aria-hidden="true">Comptes</span></button><button data-v="note" data-roles="admin superviseur"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z"/></svg><span class="nl">Note</span><span class="ns" aria-hidden="true">Note</span></button></nav>
++<header><div class="brand"><img class="logo" src="/static/assets/logo.png" alt="Logo RGA" width="77" height="83" decoding="async"><p class="h1">RGA NABEUL</p></div><nav aria-label="Navigation principale"><span class="nav-pill" aria-hidden="true"></span><button data-v="dash" class="on" aria-current="page"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="8" height="9" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="12" width="8" height="9" rx="1.5"/><rect x="3" y="16" width="8" height="5" rx="1.5"/></svg><span class="nl">Tableau de bord</span><span class="ns" aria-hidden="true">Tableau</span></button><button data-v="carto"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 4 3 6.5v13L9 17l6 3 6-2.5v-13L15 7z"/><path d="M9 4v13M15 7v13"/></svg><span class="nl">Cartographie</span><span class="ns" aria-hidden="true">Carte</span></button><button data-v="suivi" data-roles="admin superviseur"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M3 10h18M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span class="nl">Suivi journalier</span><span class="ns" aria-hidden="true">Suivi</span></button><button data-v="affectation" class="adm"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6"/><path d="M16.5 4.6a3.5 3.5 0 0 1 0 6.8M18.5 14.4c2 .7 3 2.6 3 5.6"/></svg><span class="nl">Affectations</span><span class="ns" aria-hidden="true">Affectations</span></button><button data-v="comptes" class="adm"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/></svg><span class="nl">Comptes</span><span class="ns" aria-hidden="true">Comptes</span></button><button data-v="journal" class="adm"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h7M9 17h7"/></svg><span class="nl">Journal</span><span class="ns" aria-hidden="true">Journal</span></button><button data-v="note" data-roles="admin superviseur"><svg class="ni" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z"/></svg><span class="nl">Note</span><span class="ns" aria-hidden="true">Note</span></button></nav>
+ <div class="hr"><button class="tsw" id="tsw" type="button" role="switch" aria-checked="false" aria-label="Thème sombre" title="Passer au thème sombre"><span class="tth" aria-hidden="true"><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg class="moon" viewBox="0 0 24 24" fill="currentColor" focusable="false"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></span></button>
+ <div class="um" id="um"><div class="um-bd" id="umbd" aria-hidden="true"></div><button class="ub" id="ub" aria-haspopup="true" aria-expanded="false"><span class="av" id="av"></span><span class="un"><b id="uname"></b><small id="urole"></small></span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 8l5 5 5-5"/></svg></button>
+ <div class="umenu" id="umenu" role="menu"><div class="uh"><b id="uname2"></b><small id="urole2"></small></div><button data-go="profil" role="menuitem">👤 Mon profil</button><button class="adm" data-manual="admin" role="menuitem">📖 Manuel de l’administrateur (PDF)</button><button data-manual="superviseur" data-roles="admin superviseur" role="menuitem">📖 Manuel du superviseur (PDF)</button><button data-manual="observateur" data-roles="admin observateur" role="menuitem">📖 Manuel de l’observateur (PDF)</button><a class="adm" href="/api/export" role="menuitem">⬇ Télécharger Excel</a><hr><button class="dg" id="out" role="menuitem">⏻ Déconnexion</button></div></div></div>
+@@ -91,7 +92,7 @@
+   <div class="tools"><label>Recherche<input id="zq" placeholder="ZDA, secteur…"></label><label>Statut<select id="zs"><option value="">Tous</option><option>Terminée</option><option>En cours</option><option>Non démarrée</option></select></label></div>
+   <div class="tw"><table id="tzda"></table></div></div>
+ </section>
+-<section id="v-carto" class="hide"></section><section id="v-suivi" class="hide"></section><section id="v-affectation" class="hide"></section><section id="v-comptes" class="hide"></section><section id="v-note" class="hide" aria-label="Notation mensuelle"></section>
++<section id="v-carto" class="hide"></section><section id="v-suivi" class="hide"></section><section id="v-affectation" class="hide"></section><section id="v-comptes" class="hide"></section><section id="v-journal" class="hide" aria-label="Journal des saisies"></section><section id="v-note" class="hide" aria-label="Notation mensuelle"></section>
+ <section id="v-profil" class="hide"></section>
+ </main></div>
+ 
+diff --git a/static/js/core.js b/static/js/core.js
+index 6624c4e..a543b56 100644
+--- a/static/js/core.js
++++ b/static/js/core.js
+@@ -49,7 +49,7 @@ function endSession(reason,silent){
+  document.querySelectorAll("dialog[open]").forEach(d=>d.close());
+  Object.values(CH).forEach(c=>c&&c.destroy());CH={};D=M=null;ME={};ZCTX=null;
+  ["kpis","tdel","tzda","fd","cpres","csup"].forEach(i=>$("#"+i).innerHTML="");
+- ["carto","suivi","affectation","comptes","note","profil"].forEach(k=>$("#v-"+k).innerHTML="");
++ ["carto","suivi","affectation","comptes","journal","note","profil"].forEach(k=>$("#v-"+k).innerHTML="");
+  $("#err").textContent="";
+  show(false);
+  $("#lerr").textContent=reason==="expired"?msgExpired():reason==="invalid"?MSG_INVALID:"";
+diff --git a/static/js/fx.js b/static/js/fx.js
+index 419bf05..74add04 100644
+--- a/static/js/fx.js
++++ b/static/js/fx.js
+@@ -56,7 +56,7 @@ const FX=(()=>{
+    a?a.then(end):end()}}
+ 
+  /* ── Transition de page : la vue entre en glissant dans le sens de la navigation ── */
+- const ORDER=["dash","carto","suivi","affectation","comptes","note"];
++ const ORDER=["dash","carto","suivi","affectation","comptes","journal","note"];
+  function view(el,from,to){
+   if(!on()||!el)return;
+   const d=Math.sign(ORDER.indexOf(to)-ORDER.indexOf(from)),dir=ORDER.includes(from)&&ORDER.includes(to)&&d;
+diff --git a/static/js/journal.js b/static/js/journal.js
+new file mode 100644
+index 0000000..828b6bf
+--- /dev/null
++++ b/static/js/journal.js
+@@ -0,0 +1,37 @@
++"use strict";
++/* Vue « Journal » (administrateur) : piste d'audit des saisies, lue via GET /api/audit. Lecture seule.
++   Pas de rafraîchissement automatique (live.js l'ignore : les filtres sont des champs de saisie) : bouton « Actualiser ». */
++const JN={sheet:"",action:"",actor:"",rows:[],next:null};
++const JN_ACT={create:["Création","tag t1"],update:["Modification","tag"],delete:["Suppression","tag"]},
++ JN_SHEET={suivi:"Suivi",affectation:"Affectation"};
++const jnWhen=iso=>new Date(iso).toLocaleString("fr-FR",{timeZone:TZ,day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"});
++const jnLabel=(sheet,k)=>{const c=(typeof COLS!="undefined"&&COLS[sheet]||[]).find(x=>x[0]==k);return c?c[1]:k};
++const jnVal=v=>v==null||v===""?"∅":/^\d{4}-\d{2}-\d{2}$/.test(v)?v.split("-").reverse().join("/"):v;
++function jnDetail(e){
++ if(e.changes)return Object.entries(e.changes).map(([k,[a,b]])=>`${esc(jnLabel(e.sheet,k))} : ${esc(jnVal(a))} → ${esc(jnVal(b))}`).join(" ; ");
++ return Object.entries(e.after||e.before||{}).map(([k,v])=>`${esc(jnLabel(e.sheet,k))}=${esc(jnVal(v))}`).join(" ; ")}
++const jnRow=e=>{const a=JN_ACT[e.action]||[e.action,"tag"];
++ return `<tr><td>${esc(jnWhen(e.at))}<td>${esc(e.actor_name||"")} <small style="color:var(--mu)">${esc(e.actor||"")}</small><td><span class="${a[1]}">${esc(a[0])}</span><td>${esc(JN_SHEET[e.sheet]||e.sheet||"")}<td>${jnDetail(e)}`};
++const jnOpts=(list,v)=>list.map(([k,t])=>`<option value="${esc(k)}"${k==v?" selected":""}>${esc(t)}</option>`).join("");
++
++async function journal(more){
++ const el=$("#v-journal");
++ try{
++  const q=new URLSearchParams({limit:100});
++  ["sheet","action","actor"].forEach(k=>{if(JN[k])q.set(k,JN[k])});
++  if(more&&JN.next)q.set("before",JN.next);
++  const r=await api("/api/audit?"+q);
++  JN.rows=more?JN.rows.concat(r.items):r.items;JN.next=r.next}
++ catch(x){el.innerHTML=`<div class=card><p role=alert style="color:var(--rd)">${esc(x.message)}</p></div>`;return}
++ el.innerHTML=`<div class=card><h3>Journal des saisies <span class=tag>${JN.rows.length}${JN.next?"+":""} entrée(s)</span></h3>
++<p style="color:var(--mu)">Qui a créé, modifié ou supprimé une saisie de suivi ou une affectation (heure de Tunis). Ce journal est en lecture seule : il ne peut être ni modifié ni effacé depuis l’application.</p>
++<div class=tools><label>Feuille<select id="jn-sheet">${jnOpts([["","Toutes"],["suivi","Suivi"],["affectation","Affectations"]],JN.sheet)}</select></label>
++<label>Action<select id="jn-action">${jnOpts([["","Toutes"],["create","Créations"],["update","Modifications"],["delete","Suppressions"]],JN.action)}</select></label>
++<label>Compte<input id="jn-actor" placeholder="S01, admin…" maxlength="32" value="${esc(JN.actor)}"></label>
++<button class=btn id="jn-refresh">Actualiser</button></div>
++${JN.rows.length?`<div class=tw><table><tr><th>Date<th>Compte<th>Action<th>Feuille<th>Détail</tr>${JN.rows.map(jnRow).join("")}</table></div>`:`<p style="color:var(--mu)">Aucune entrée.</p>`}
++<div style="text-align:center;margin-top:10px">${JN.next?`<button class=btn id="jn-more">Afficher plus</button>`:""}</div></div>`;
++ const set=(id,k)=>{$(id).onchange=e=>{JN[k]=e.target.value.trim();journal()}};   // « change » (pas « input ») : la saisie n'est pas interrompue par un redessin
++ set("#jn-sheet","sheet");set("#jn-action","action");set("#jn-actor","actor");
++ $("#jn-refresh").onclick=()=>journal();
++ const m=$("#jn-more");if(m)m.onclick=()=>journal(true)}
+diff --git a/static/js/live.js b/static/js/live.js
+index 5bf6bef..48f2f7e 100644
+--- a/static/js/live.js
++++ b/static/js/live.js
+@@ -21,7 +21,7 @@ const Live=(()=>{
+   const d=await api("/api/data");
+   D=d;rev=d.rev??null;maps();
+   if([...$("#fd").options].some(o=>o.value===fd))$("#fd").value=fd;   // maps() reconstruit la liste des délégations
+-  if(V=="comptes"||V=="profil")return;                               // ces vues ne dépendent pas des données et contiennent des champs de saisie
++  if(V=="comptes"||V=="profil"||V=="journal")return;                               // ces vues ne dépendent pas des données et contiennent des champs de saisie
+   if(window.Chart)Chart.defaults.animation=false;                     // pas de graphiques qui se redessinent en s'animant à chaque mise à jour
+   render();
+   const restore=()=>{                                                 // tableaux : la recherche, le focus et le défilement sont conservés
+diff --git a/static/js/main.js b/static/js/main.js
+index ada7e5b..69546ab 100644
+--- a/static/js/main.js
++++ b/static/js/main.js
+@@ -44,14 +44,14 @@ function skelOn(v){
+ /* Échec du chargement : on enlève tous les squelettes. */
+ function skelClear(){
+  $("#content").removeAttribute("aria-busy");$("#v-dash").classList.remove("loading");
+- ["kpis","tdel","tzda","cpres","csup","v-carto","v-suivi","v-affectation","v-comptes","v-note","v-profil"].forEach(i=>{const e=$("#"+i);if(e&&e.querySelector(".sk"))e.innerHTML=""})}
++ ["kpis","tdel","tzda","cpres","csup","v-carto","v-suivi","v-affectation","v-comptes","v-journal","v-note","v-profil"].forEach(i=>{const e=$("#"+i);if(e&&e.querySelector(".sk"))e.innerHTML=""})}
+ function maps(){const r=D.ref;M={dn:{},sc:{},zd:{}};r.delegations.forEach(d=>M.dn[d.code]=d.nom);
+  r.sectors.forEach(s=>M.sc[s.code]={...s,dnom:M.dn[s.deleg]});
+  r.zda.forEach(z=>{const s=M.sc[z.sect]||{};M.zd[z.code]={...z,snom:s.nom,dnom:s.dnom}});
+  $("#fd").innerHTML="<option value=''>Toutes</option>"+r.delegations.map(d=>`<option>${esc(d.nom)}</option>`).join("")}
+ function go(v){const p=V;V=v;if(v!="dash")stopPresence();if(v=="note"&&p!=v)NT.reload=true;
+  document.querySelectorAll("nav button").forEach(x=>{const a=x.dataset.v==v;x.classList.toggle("on",a);a?x.setAttribute("aria-current","page"):x.removeAttribute("aria-current")});
+- ["dash","carto","suivi","affectation","comptes","note","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
++ ["dash","carto","suivi","affectation","comptes","journal","note","profil"].forEach(k=>$("#v-"+k).classList.toggle("hide",k!=v));
+  FX.tab();if(p!=v){FX.arm();FX.view($("#v-"+v),p,v);scrollTo(0,0)}render()}
+ document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>go(b.dataset.v));
+ /* Menu utilisateur : l'état logique (mo) est séparé de la présence dans le DOM, que FX.menu garde le temps de l'animation de sortie. */
+@@ -89,6 +89,7 @@ function render(){
+  if(V=="dash"){ensureChart().then(()=>{if(D&&V=="dash"){$("#v-dash").classList.remove("loading");dash();R();if(ROLE=="admin"&&!presT)startPresence()}}).catch(()=>{skelClear();$("#err").textContent="Impossible de charger les graphiques."});return}
+  if(V=="carto"){carto().then(R).catch(()=>{skelClear();$("#err").textContent="Impossible de charger la carte."});return}
+  if(V=="comptes"){comptes().then(R);return}
++ if(V=="journal"){journal().then(R);return}
+  if(V=="note"){note().then(R);return}
+  V=="profil"?profil():grid(V);R()}
+ 
+diff --git a/tests/fakes.py b/tests/fakes.py
+index 3d15840..60552c6 100644
+--- a/tests/fakes.py
++++ b/tests/fakes.py
+@@ -63,6 +63,10 @@ class Collection:
+                     pool, dv = [p.lower() if isinstance(p, str) else p for p in pool], dv.lower()
+                 if dv not in pool:
+                     return False
++            elif isinstance(v, dict) and any(op in v for op in ("$lt", "$lte", "$gt", "$gte")):
++                for op, cmp in (("$lt", lambda a, b: a < b), ("$lte", lambda a, b: a <= b), ("$gt", lambda a, b: a > b), ("$gte", lambda a, b: a >= b)):
++                    if op in v and (dv is None or not cmp(dv, v[op])):
++                        return False
+             elif isinstance(v, dict) and "$ne" in v:
+                 if dv == v["$ne"]:
+                     return False
+@@ -111,6 +115,22 @@ class Collection:
+             self.insert_one(doc)
+         return types.SimpleNamespace(matched_count=0)
+ 
++    def find_one_and_update(self, flt, update, upsert=False, return_document=False):
++        """Comme pymongo : renvoie le document AVANT la modification (return_document=ReturnDocument.AFTER : après) ; None si absent."""
++        r = self._find(flt)
++        if not r:
++            return None
++        avant = dict(r[0])
++        r[0].update(update.get("$set", {}))
++        return dict(r[0]) if return_document else avant
++
++    def find_one_and_delete(self, flt):
++        r = self._find(flt)
++        if not r:
++            return None
++        self.docs.remove(r[0])
++        return dict(r[0])
++
+     def delete_one(self, flt):
+         r = self._find(flt)
+         if r:
+@@ -152,6 +172,7 @@ class MongoClient:
+ def install():
+     pm = types.ModuleType("pymongo")
+     pm.ASCENDING, pm.DESCENDING, pm.MongoClient = 1, -1, MongoClient
++    pm.ReturnDocument = types.SimpleNamespace(BEFORE=False, AFTER=True)
+     col = types.ModuleType("pymongo.collation")
+     col.Collation = lambda **k: k
+     err = types.ModuleType("pymongo.errors")
+diff --git a/tests/js/journal.test.js b/tests/js/journal.test.js
+new file mode 100644
+index 0000000..5d88589
+--- /dev/null
++++ b/tests/js/journal.test.js
+@@ -0,0 +1,56 @@
++/* Vue « Journal » (static/js/journal.js) dans jsdom : rendu, échappement, heure de Tunis, filtres, pagination, erreur. Lancé par tests/test_front_sort.py. */
++const {JSDOM,VirtualConsole}=require("jsdom"),fs=require("fs"),R=require("path").join(__dirname,"..","..","static","js")+"/";
++const errs=[],vc=new VirtualConsole();vc.on("jsdomError",e=>errs.push(e.message.split("\n")[0]));
++const dom=new JSDOM(`<body><section id="v-journal"></section></body>`,{runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc,url:"https://exemple.test/"});
++const w=dom.window;
++for(const f of ["core.js","sort.js","tables.js","journal.js"]){const e=w.document.createElement("script");e.textContent=fs.readFileSync(R+f,"utf8");w.document.body.appendChild(e)}
++let ok=0,bad=0;const t=(n,c)=>{c?ok++:(bad++,console.log("ÉCHEC",n))};
++const tick=()=>new Promise(r=>setTimeout(r,20));
++const calls=[];let reponses=[];
++w.fetch=async u=>{calls.push(u);const r=reponses.shift(),st=r.status||200;return{ok:st<400,status:st,json:async()=>r.json}};
++const E=(o)=>({id:"x"+Math.random(),at:"2026-12-12T13:05:09Z",actor:"S01",actor_name:"Ali",role:"superviseur",action:"create",sheet:"suivi",ref:"r1",...o});
++const page1=[
++ E({after:{date_jour:"2026-11-05",Delegation:"Nabeul",ZDA:101,Interviewer:"Enq1",nbre_Entretien:4}}),
++ E({action:"update",changes:{nbre_Entretien:[4,9],Interviewer:["Enq1",null]},actor_name:'<img src=x onerror="window.pwn=1">'}),
++ E({action:"delete",sheet:"affectation",actor:"admin",actor_name:"Administrateur",role:"admin",before:{Jour:"2026-11-05",ZDA:101,Supervisor:"Ali"}})];
++const txt=()=>w.document.querySelector("#v-journal").textContent;
++const rows=()=>[...w.document.querySelectorAll("#v-journal tr")].slice(1);
++(async()=>{
++ reponses=[{json:{items:page1,next:"CURSEUR1"}}];
++ await w.journal();
++ t("3 lignes affichées",rows().length==3);
++ t("requête : limite 100, sans filtre",calls[0]=="/api/audit?limit=100");
++ t("heure de Tunis (13:05:09 UTC = 14:05:09)",/12\/12\/2026.*14:05:09/.test(rows()[0].cells[0].textContent));
++ t("libellés français et dates jj/mm/aaaa",/Date=05\/11\/2026/.test(rows()[0].cells[4].textContent)&&/Entretiens=4/.test(rows()[0].cells[4].textContent)&&/ZDA=101/.test(rows()[0].cells[4].textContent));
++ t("modification : avant → après, vide = ∅",/Entretiens : 4 → 9/.test(rows()[1].cells[4].textContent)&&/Enquêteur : Enq1 → ∅/.test(rows()[1].cells[4].textContent));
++ t("suppression d'une affectation",rows()[2].cells[2].textContent=="Suppression"&&rows()[2].cells[3].textContent=="Affectation"&&/Superviseur=Ali/.test(rows()[2].cells[4].textContent));
++ t("aucun HTML injecté par un nom de compte",w.document.querySelectorAll("#v-journal img").length==0&&w.pwn===undefined&&/<img src=x/.test(rows()[1].cells[1].textContent));
++ t("« Afficher plus » présent",!!w.document.querySelector("#jn-more"));
++ // pagination : curseur renvoyé tel quel, lignes ajoutées
++ reponses=[{json:{items:[E({after:{ZDA:7}})],next:null}}];
++ w.document.querySelector("#jn-more").click();await tick();
++ t("page suivante demandée avec le curseur",calls[1]=="/api/audit?limit=100&before=CURSEUR1");
++ t("4 lignes après « Afficher plus », bouton retiré",rows().length==4&&!w.document.querySelector("#jn-more"));
++ // filtres : repartent de la première page
++ reponses=[{json:{items:[],next:null}}];
++ const s=w.document.querySelector("#jn-sheet");s.value="suivi";s.dispatchEvent(new w.Event("change"));await tick();
++ t("filtre feuille",calls[2]=="/api/audit?limit=100&sheet=suivi");
++ t("liste vide : message",/Aucune entrée/.test(txt())&&rows().length==0);
++ t("le filtre choisi reste sélectionné après redessin",w.document.querySelector("#jn-sheet").value=="suivi");
++ reponses=[{json:{items:[],next:null}}];
++ const a=w.document.querySelector("#jn-actor");a.value=" S01 ";a.dispatchEvent(new w.Event("change"));await tick();
++ t("filtre compte (espaces retirés) + feuille conservée",calls[3]=="/api/audit?limit=100&sheet=suivi&actor=S01");
++ reponses=[{json:{items:[],next:null}}];
++ const ac=w.document.querySelector("#jn-action");ac.value="delete";ac.dispatchEvent(new w.Event("change"));await tick();
++ t("filtre action",calls[4]=="/api/audit?limit=100&sheet=suivi&action=delete&actor=S01");
++ // actualiser
++ reponses=[{json:{items:page1.slice(0,1),next:null}}];
++ w.document.querySelector("#jn-refresh").click();await tick();
++ t("actualiser garde les filtres",calls[5]==calls[4]&&rows().length==1);
++ // erreur : refus du serveur (compte non administrateur) -> message, pas d'exception
++ reponses=[{status:403,json:{error:"Accès refusé"}}];
++ await w.journal();
++ t("erreur affichée (message de l'application)",/n’avez pas l’autorisation/.test(txt())&&!w.document.querySelector("#jn-more"));
++ t("aucune erreur JavaScript dans la page",errs.length==0);
++ if(errs.length)console.log(errs);
++ console.log(`${ok} vérifications OK, ${bad} échec(s)`);process.exit(bad?1:0)})();
+diff --git a/tests/test_audit.py b/tests/test_audit.py
+new file mode 100644
+index 0000000..e394cdf
+--- /dev/null
++++ b/tests/test_audit.py
+@@ -0,0 +1,261 @@
++"""Piste d'audit des saisies : qui a créé / modifié / supprimé quoi, et quand."""
++import io
++import json
++import unittest
++from unittest import mock
++
++from pymongo.errors import PyMongoError
++
++from tests.test_app import JSON, Base
++
++ALI = ("S01", "passe-ali-123")
++SAMI = ("S02", "passe-sami-123")
++
++
++class Audit(Base):
++    def setUp(self):
++        super().setUp()
++        self.db.interviewers.insert_one({"code_s": "S01", "code": "E3", "nom": "Enq3"})   # 2e enquêteur d'Ali
++        self.adm = self.app.test_client()
++        self.login(self.adm)
++        self.ali = self.app.test_client()
++        self.login(self.ali, *ALI)
++
++    def ligne(self, **kw):
++        return {**{"date_jour": "2026-11-05", "Delegation": "Nabeul", "ZDA": 101, "Interviewer": "Enq1", "nbre_Entretien": 4}, **kw}
++
++    def journal(self):
++        return list(self.db.audit.docs)
++
++    def creer(self, c=None, **kw):
++        r = (c or self.ali).post("/api/suivi", json=self.ligne(**kw))
++        self.assertEqual(r.status_code, 200, r.get_json())
++        return r.get_json()["id"]
++
++
++class Creation(Audit):
++    def test_creation_par_un_superviseur(self):
++        rid = self.creer()
++        (e,) = self.journal()
++        self.assertEqual((e["actor"], e["actor_name"], e["role"], e["action"], e["sheet"], e["ref"]),
++                         ("S01", "Ali", "superviseur", "create", "suivi", rid))
++        self.assertEqual(e["after"], {"date_jour": "2026-11-05", "Delegation": "Nabeul", "ZDA": 101, "Interviewer": "Enq1", "nbre_Entretien": 4})
++        self.assertEqual(e["at"].isoformat(), "2026-11-15T12:00:00")   # horloge simulée, en UTC
++        self.assertNotIn("before", e)
++
++    def test_les_lignes_portent_leur_auteur_mais_pas_le_navigateur(self):
++        self.creer()
++        row = self.db.suivi.docs[0]
++        self.assertEqual((row["created_by"], row["updated_by"]), ("S01", "S01"))
++        self.assertEqual(row["created_at"], row["updated_at"])
++        for c in (self.adm, self.ali):
++            suivi = c.get("/api/data").get_json()["suivi"]
++            self.assertEqual(set(suivi[0]), {"id", "date_jour", "Delegation", "ZDA", "Interviewer", "nbre_Entretien"})
++
++    def test_creation_par_l_administrateur(self):
++        r = self.adm.post("/api/affectation", json={"Jour": "2026-11-05", "Delegation": "Nabeul", "Secteur": "S1", "ZDA": 102, "Supervisor": "Sami"})
++        self.assertEqual(r.status_code, 200)
++        (e,) = self.journal()
++        self.assertEqual((e["actor"], e["role"], e["sheet"], e["after"]["Supervisor"]), ("admin", "admin", "affectation", "Sami"))
++
++    def test_saisie_groupee_une_entree_par_ligne_et_un_lot(self):
++        r = self.ali.post("/api/suivi/multi", json={"date_jour": "2026-11-05", "Delegation": "Nabeul", "ZDA": 101,
++                                                    "lignes": [{"Interviewer": "Enq1", "nbre_Entretien": 3}, {"Interviewer": "Enq3", "nbre_Entretien": 5}]})
++        self.assertEqual(r.status_code, 200, r.get_json())
++        j = self.journal()
++        self.assertEqual(sorted(e["after"]["Interviewer"] for e in j), ["Enq1", "Enq3"])
++        self.assertEqual(len({e["batch"] for e in j}), 1)
++        self.assertEqual({e["actor"] for e in j}, {"S01"})
++        self.assertTrue(all(d["created_by"] == "S01" for d in self.db.suivi.docs))
++
++    def test_affectation_groupee(self):
++        r = self.adm.post("/api/affectation/multi", json={"Jour": "2026-11-05", "Delegation": "Nabeul", "Secteur": "S1", "Supervisor": "Ali", "zda": [101, 102]})
++        self.assertEqual(r.status_code, 200, r.get_json())
++        j = self.journal()
++        self.assertEqual((len(j), len({e["batch"] for e in j}), {e["sheet"] for e in j}), (2, 1, {"affectation"}))
++
++
++class Modification(Audit):
++    def test_seuls_les_champs_modifies_sont_journalises(self):
++        rid = self.creer()
++        r = self.ali.put(f"/api/suivi/{rid}", json=self.ligne(nbre_Entretien=9))
++        self.assertEqual(r.status_code, 200)
++        e = self.journal()[-1]
++        self.assertEqual((e["action"], e["changes"]), ("update", {"nbre_Entretien": [4, 9]}))
++        row = self.db.suivi.docs[0]
++        self.assertEqual((row["nbre_Entretien"], row["created_by"], row["updated_by"]), (9, "S01", "S01"))
++
++    def test_chaine_de_modifications(self):   # l'instantané « avant » est celui de la modification précédente
++        rid = self.creer()
++        self.ali.put(f"/api/suivi/{rid}", json=self.ligne(nbre_Entretien=9))
++        self.ali.put(f"/api/suivi/{rid}", json=self.ligne(nbre_Entretien=12, date_jour="2026-11-06"))
++        self.assertEqual(self.journal()[-1]["changes"], {"date_jour": ["2026-11-05", "2026-11-06"], "nbre_Entretien": [9, 12]})
++
++    def test_modification_sans_changement_ne_laisse_pas_de_trace(self):
++        rid = self.creer()
++        self.ali.put(f"/api/suivi/{rid}", json=self.ligne())
++        self.assertEqual(len(self.journal()), 1)
++
++    def test_l_administrateur_modifie_la_ligne_d_un_superviseur(self):
++        rid = self.creer()
++        self.adm.put(f"/api/suivi/{rid}", json=self.ligne(nbre_Entretien=7))
++        e = self.journal()[-1]
++        self.assertEqual((e["actor"], e["role"]), ("admin", "admin"))
++        row = self.db.suivi.docs[0]
++        self.assertEqual((row["created_by"], row["updated_by"]), ("S01", "admin"))   # l'auteur d'origine est conservé
++
++    def test_ligne_inexistante(self):
++        r = self.adm.put("/api/suivi/" + "0" * 24, json=self.ligne())
++        self.assertEqual(r.status_code, 404)
++        self.assertEqual(self.journal(), [])
++
++
++class Suppression(Audit):
++    def test_la_ligne_supprimee_est_conservee_dans_le_journal(self):
++        rid = self.creer()
++        self.assertEqual(self.ali.delete(f"/api/suivi/{rid}", headers=JSON).status_code, 200)
++        e = self.journal()[-1]
++        self.assertEqual((e["action"], e["ref"], e["actor"]), ("delete", rid, "S01"))
++        self.assertEqual(e["before"], {"date_jour": "2026-11-05", "Delegation": "Nabeul", "ZDA": 101, "Interviewer": "Enq1", "nbre_Entretien": 4})
++        self.assertEqual(self.db.suivi.docs, [])
++
++    def test_supprimer_deux_fois_reste_sans_erreur_et_sans_doublon(self):
++        rid = self.creer()
++        self.ali.delete(f"/api/suivi/{rid}", headers=JSON)
++        self.assertEqual(self.ali.delete(f"/api/suivi/{rid}", headers=JSON).status_code in (200, 403), True)
++        self.assertEqual(len([e for e in self.journal() if e["action"] == "delete"]), 1)
++
++
++class RienNEstJournalisePourUnRefus(Audit):
++    def test_refus_et_erreurs(self):
++        rid = self.creer()                                   # 1 entrée
++        sami = self.app.test_client()
++        self.login(sami, *SAMI)
++        self.assertEqual(sami.put(f"/api/suivi/{rid}", json=self.ligne()).status_code, 403)       # ligne d'un autre superviseur
++        self.assertEqual(sami.delete(f"/api/suivi/{rid}", headers=JSON).status_code, 403)
++        self.assertEqual(self.ali.post("/api/suivi", json=self.ligne(date_jour="2062-01-01")).status_code, 400)   # validation
++        self.assertEqual(self.ali.post("/api/suivi", json=self.ligne()).status_code, 400)          # doublon
++        self.assertEqual(self.ali.post("/api/suivi/multi", json={"date_jour": "2026-11-05", "Delegation": "Nabeul", "ZDA": 101,
++                                                                 "lignes": [{"Interviewer": "Enq3", "nbre_Entretien": 1}, {"Interviewer": "Inconnu", "nbre_Entretien": 1}]}).status_code, 400)
++        self.assertEqual(len(self.journal()), 1)             # seule la création initiale
++
++    def test_observateur_et_anonyme_n_ecrivent_pas(self):
++        o = self.adm.post("/api/observers", json={"nom": "Visiteur"}).get_json()
++        obs = self.app.test_client()
++        self.login(obs, o["code"], o["password"])
++        self.assertEqual(obs.post("/api/suivi", json=self.ligne()).status_code, 403)
++        self.assertEqual(self.app.test_client().post("/api/suivi", json=self.ligne()).status_code, 401)
++        self.assertEqual(self.journal(), [])
++
++
++class Consultation(Audit):
++    def peupler(self):
++        a = self.creer()
++        self.creer(ZDA=101, Interviewer="Enq3", nbre_Entretien=2)
++        self.ali.put(f"/api/suivi/{a}", json=self.ligne(nbre_Entretien=9))
++        self.adm.post("/api/affectation", json={"Jour": "2026-11-05", "Delegation": "Nabeul", "Secteur": "S1", "ZDA": 102, "Supervisor": "Sami"})
++        self.ali.delete(f"/api/suivi/{a}", headers=JSON)
++        return a
++
++    def test_reserve_a_l_administrateur(self):
++        self.creer()
++        self.assertEqual(self.ali.get("/api/audit").status_code, 403)
++        self.assertEqual(self.app.test_client().get("/api/audit").status_code, 401)
++        o = self.adm.post("/api/observers", json={"nom": "Visiteur"}).get_json()
++        obs = self.app.test_client()
++        self.login(obs, o["code"], o["password"])
++        self.assertEqual(obs.get("/api/audit").status_code, 403)
++        self.assertEqual(self.adm.get("/api/audit").status_code, 200)
++
++    def test_plus_recent_d_abord_et_format(self):
++        self.peupler()
++        j = self.adm.get("/api/audit").get_json()
++        self.assertEqual([e["action"] for e in j["items"]], ["delete", "create", "update", "create", "create"])
++        self.assertIsNone(j["next"])
++        e = j["items"][0]
++        self.assertEqual((e["at"], e["actor"], e["sheet"]), ("2026-11-15T12:00:00Z", "S01", "suivi"))
++        self.assertIn("before", e)
++
++    def test_filtres(self):
++        a = self.peupler()
++        get = lambda **q: self.adm.get("/api/audit", query_string=q).get_json()["items"]  # noqa: E731
++        self.assertEqual({e["sheet"] for e in get(sheet="affectation")}, {"affectation"})
++        self.assertEqual([e["action"] for e in get(action="update")], ["update"])
++        self.assertEqual({e["actor"] for e in get(actor="admin")}, {"admin"})
++        self.assertEqual([e["action"] for e in get(ref=a)], ["delete", "update", "create"])   # historique complet d'une ligne
++        self.assertEqual(get(sheet="n'importe quoi", action="x"), get())                       # valeurs inconnues ignorées
++
++    def test_pagination(self):
++        self.peupler()
++        p1 = self.adm.get("/api/audit", query_string={"limit": 2}).get_json()
++        self.assertEqual(len(p1["items"]), 2)
++        self.assertTrue(p1["next"])
++        p2 = self.adm.get("/api/audit", query_string={"limit": 2, "before": p1["next"]}).get_json()
++        p3 = self.adm.get("/api/audit", query_string={"limit": 2, "before": p2["next"]}).get_json()
++        ids = [e["id"] for p in (p1, p2, p3) for e in p["items"]]
++        self.assertEqual((len(ids), len(set(ids)), p3["next"]), (5, 5, None))
++        self.assertEqual(self.adm.get("/api/audit", query_string={"before": "pas-un-id"}).status_code, 404)
++
++    def test_limites(self):
++        self.peupler()
++        self.assertEqual(len(self.adm.get("/api/audit", query_string={"limit": 0}).get_json()["items"]), 1)
++        self.assertEqual(len(self.adm.get("/api/audit", query_string={"limit": "abc"}).get_json()["items"]), 5)
++        self.assertEqual(len(self.adm.get("/api/audit", query_string={"limit": 10**9}).get_json()["items"]), 5)
++
++    def test_filtre_jamais_interprete_comme_operateur_mongodb(self):
++        self.peupler()
++        j = self.adm.get("/api/audit", query_string={"actor": '{"$ne": "x"}'}).get_json()
++        self.assertEqual(j["items"], [])
++        self.assertEqual(self.adm.get("/api/audit?actor[$ne]=x").get_json()["items"].__len__(), 5)   # paramètre inconnu : ignoré
++
++
++class PanneDuJournal(Audit):
++    def test_la_saisie_reste_enregistree_et_l_entree_va_dans_les_journaux(self):
++        with mock.patch.object(self.db.audit, "insert_many", side_effect=PyMongoError("panne")):
++            with self.assertLogs(self.app.logger, "ERROR") as cm:
++                r = self.ali.post("/api/suivi", json=self.ligne())
++        self.assertEqual(r.status_code, 200)
++        self.assertEqual(len(self.db.suivi.docs), 1)                  # la saisie n'est pas perdue
++        sortie = cm.output[0]
++        self.assertIn("audit_ecriture_echec", sortie)
++        payload = json.loads(sortie[sortie.index("entrees=") + len("entrees="):])
++        self.assertEqual((payload[0]["actor"], payload[0]["after"]["ZDA"]), ("S01", 101))   # l'entrée complète est récupérable
++
++
++class Export(Audit):
++    def test_feuille_journal(self):
++        from openpyxl import load_workbook
++        a = self.creer()
++        self.ali.put(f"/api/suivi/{a}", json=self.ligne(nbre_Entretien=9))
++        r = self.adm.get("/api/export")
++        wb = load_workbook(io.BytesIO(r.data))
++        ws = wb["Journal"]
++        lignes = list(ws.iter_rows(values_only=True))
++        self.assertEqual(lignes[0][:4], ("Date (heure de Tunis)", "Compte", "Nom", "Action"))
++        self.assertEqual(lignes[1][:6], ("15/11/2026 13:00:00", "S01", "Ali", "Modification", "suivi", a))   # UTC+1 : heure de Tunis
++        self.assertEqual(lignes[1][6], "nbre_Entretien : 4 → 9")
++        self.assertEqual(lignes[2][3], "Création")
++        self.assertIn("ZDA=101", lignes[2][6])
++        # les feuilles de données ne contiennent pas les champs techniques
++        self.assertNotIn("created_by", [c.value for c in wb["suivi"][1]])
++
++
++class Index(unittest.TestCase):
++    def test_index_du_journal(self):
++        from rga import db as rdb
++        vus = []
++
++        class Coll:
++            def __init__(self, n): self.n = n
++            def create_index(self, keys, **k): vus.append((self.n, k.get("name")))
++
++        class Base_:
++            def __getattr__(self, n): return Coll(n)
++
++        rdb.ensure_indexes(Base_())
++        self.assertIn(("audit", "idx_audit_ref"), vus)
++        self.assertIn(("audit", "idx_audit_actor"), vus)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/tests/test_front_sort.py b/tests/test_front_sort.py
+index f94d141..8c9bc80 100644
+--- a/tests/test_front_sort.py
++++ b/tests/test_front_sort.py
+@@ -33,6 +33,21 @@ class TriDesColonnes(unittest.TestCase):
+         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+         self.assertIn("0 échec", r.stdout)
+ 
++    def test_vue_journal_des_saisies(self):
++        node = _node_et_jsdom()
++        if not node:
++            self.skipTest("Node.js + jsdom non disponibles")
++        r = subprocess.run([node, os.path.join("tests", "js", "journal.test.js")], cwd=RACINE, capture_output=True, text=True, timeout=60)
++        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
++        self.assertIn("0 échec", r.stdout)
++
++    def test_journal_est_reserve_a_l_administrateur_dans_la_page(self):
++        html = open(os.path.join(RACINE, "rga", "templates", "index.html"), encoding="utf-8").read()
++        self.assertRegex(html, r'<button data-v="journal" class="adm">')   # classe « adm » : visible seulement pour l'administrateur
++        self.assertIn('<section id="v-journal"', html)
++        self.assertIn('/static/js/journal.js?v={{V}}', html)
++        self.assertLess(html.index("tables.js"), html.index("journal.js"))   # journal.js utilise COLS de tables.js
++
+     def test_page_charge_sort_js_avant_les_ecrans(self):
+         html = open(os.path.join(RACINE, "rga", "templates", "index.html"), encoding="utf-8").read()
+         self.assertIn('/static/js/sort.js?v={{V}}', html)
+-- 
+2.43.0
+
