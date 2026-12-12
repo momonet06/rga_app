@@ -188,6 +188,38 @@ class IndexMongo(Base):
             self.assertEqual(ei.call_count, 2)
 
 
+class IndexUniciteSuivi(Base):
+    """ensure_indexes : seule l'impossibilité « doublons existants » est tolérée, jamais une coupure réseau."""
+
+    def _essai(self, erreur):
+        from pymongo.errors import PyMongoError  # noqa: F401
+        from rga import db as rdb
+
+        class Coll:
+            def create_index(self, *a, **k): pass
+
+        class Suivi(Coll):
+            def create_index(self, keys, **k):
+                if k.get("name") == "uniq_suivi_date_zda_enqueteur":
+                    raise erreur
+
+        class Base_:
+            def __getattr__(self, n): return Suivi() if n == "suivi" else Coll()
+
+        rdb.ensure_indexes(Base_())
+
+    def test_coupure_reseau_remonte_pour_etre_reessayee(self):
+        from pymongo.errors import ConnectionFailure
+        with self.assertRaises(ConnectionFailure):
+            self._essai(ConnectionFailure("coupure"))
+
+    def test_doublons_existants_tolere_et_journalise(self):
+        from pymongo.errors import OperationFailure
+        with self.assertLogs("rga.db", "WARNING") as cm:
+            self._essai(OperationFailure("E11000 duplicate key"))
+        self.assertIn("doublons existants", cm.output[0])
+
+
 class JournalDesConnexions(Base):
     def test_echec_journalise_sans_mot_de_passe(self):
         with self.assertLogs(self.app.logger, "WARNING") as cm:

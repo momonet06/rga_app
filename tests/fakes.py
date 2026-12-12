@@ -157,6 +157,8 @@ def install():
     err = types.ModuleType("pymongo.errors")
     err.PyMongoError = type("PyMongoError", (Exception,), {})
     err.DuplicateKeyError = type("DuplicateKeyError", (err.PyMongoError,), {})
+    err.ConnectionFailure = type("ConnectionFailure", (err.PyMongoError,), {})
+    err.OperationFailure = type("OperationFailure", (err.PyMongoError,), {})
     err.BulkWriteError = type("BulkWriteError", (err.PyMongoError,), {"__init__": lambda self, results: setattr(self, "details", results)})
     bs = types.ModuleType("bson")
     bs.ObjectId = ObjectId

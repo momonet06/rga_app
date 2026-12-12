@@ -6,7 +6,7 @@ import time
 from flask import request
 from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.collation import Collation
-from pymongo.errors import PyMongoError
+from pymongo.errors import ConnectionFailure, PyMongoError
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +32,8 @@ def ensure_indexes(db):
     try:
         db.suivi.create_index([("date_jour", ASCENDING), ("ZDA", ASCENDING), ("Interviewer", ASCENDING)],
                               unique=True, collation=CI, name="uniq_suivi_date_zda_enqueteur")
+    except ConnectionFailure:
+        raise   # coupure réseau : pas une question de doublons, l'index sera recréé à la prochaine tentative (try_indexes)
     except PyMongoError as e:
         log.warning("Index d'unicite du suivi non cree (doublons existants ?) : %s", e)
 
