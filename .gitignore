@@ -230,3 +230,5 @@ suivi_rga.xlsx
 *.csv
 .env.*
 !.env.example
+# Dependances JS de test (jsdom), installees en local ou par la CI
+node_modules/

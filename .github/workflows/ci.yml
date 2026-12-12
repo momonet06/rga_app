@@ -20,6 +20,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save jsdom   # tests du tri des colonnes dans un vrai DOM
       - run: pip install -r requirements.txt ruff pip-audit
       - name: Lint (erreurs et imports inutilisés)
         run: ruff check .

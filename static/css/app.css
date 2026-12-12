@@ -98,6 +98,11 @@ input:focus,select:focus{outline:0;border-color:var(--ac);box-shadow:0 0 0 3px v
 /* Tableaux */
 table{width:100%;border-collapse:collapse}
 th,td{padding:10px 12px;border-bottom:1px solid var(--bd);text-align:left}
+th .sb{background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+th .sb::after{content:"↕";opacity:.35;font-size:11px}
+th[aria-sort=ascending] .sb::after{content:"▲";opacity:1}
+th[aria-sort=descending] .sb::after{content:"▼";opacity:1}
+th .sb:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:4px}
 th{font-size:12px;font-weight:600;color:var(--mu);text-transform:uppercase;letter-spacing:.3px;white-space:nowrap}
 .tw{overflow:auto;max-height:520px;border-radius:8px}
 .tw th{position:sticky;top:0;background:var(--card);z-index:1;box-shadow:0 1px 0 var(--bd)}
