@@ -2,13 +2,13 @@
 from bson import ObjectId
 from bson.errors import InvalidId
 from flask import Blueprint, abort, current_app, jsonify, session
-from pymongo import ASCENDING
+from pymongo import ASCENDING, ReturnDocument
 from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 import datetime as dt
 from collections import Counter
 
-from .. import rev
+from .. import audit, rev
 from ..auth import auth, mine
 from ..ctx import db
 from ..exc import ValidationError
@@ -121,6 +121,8 @@ def add_multi():
         raise ValidationError(f"Saisissez entre 1 et {MAX_MULTI} enquêteurs")
     guard("suivi")
     docs = [to_doc("suivi", v) for v in validate_suivi_lines(d, lignes, mine())]
+    for x in docs:
+        audit.stamp_new(x)
     try:
         db.suivi.insert_many(docs)
     except BulkWriteError as e:
@@ -132,6 +134,8 @@ def add_multi():
         if any(w.get("code") == 11000 for w in e.details.get("writeErrors", [])):
             raise ValidationError("Une saisie existe déjà pour l’un de ces enquêteurs à cette date et pour cette ZDA")
         raise
+    batch = audit.new_batch()
+    audit.record([audit.entry("create", "suivi", x["_id"], after=x, batch=batch) for x in docs])
     rev.bump()
     return jsonify(ok=True, n=len(docs))
 
@@ -161,7 +165,10 @@ def add_affectation_multi():
         check_affectation(vals, memo)   # ZDA du référentiel, délégation de cette ZDA, superviseur existant
         vus.add(vals[3])
         docs.append(to_doc("affectation", vals))
+        audit.stamp_new(docs[-1])
     db.affectation.insert_many(docs)
+    batch = audit.new_batch()
+    audit.record([audit.entry("create", "affectation", x["_id"], after=x, batch=batch) for x in docs])
     rev.bump()
     return jsonify(ok=True, n=len(docs))
 
@@ -178,10 +185,13 @@ def add(name):
         check_unique_suivi(vals)
     else:
         check_affectation(vals)
+    doc = to_doc(name, vals)
+    audit.stamp_new(doc)
     try:
-        res = db[name].insert_one(to_doc(name, vals))
+        res = db[name].insert_one(doc)
     except DuplicateKeyError:   # saisie concurrente (index unique du suivi)
         raise ValidationError(DUP_MSG.format(vals[3]))
+    audit.record([audit.entry("create", name, res.inserted_id, after=doc)])
     rev.bump()
     return jsonify(ok=True, id=str(res.inserted_id))
 
@@ -199,12 +209,15 @@ def edit(name, rid):
         check_unique_suivi(vals, exclude=oid)   # la ligne modifiée ne compte pas comme doublon d'elle-même
     else:
         check_affectation(vals)
-    try:
-        matched = db[name].update_one({"_id": oid}, {"$set": to_doc(name, vals)}).matched_count
+    doc = to_doc(name, vals)
+    audit.stamp_update(doc)
+    try:   # find_one_and_update : l'instantané « avant » est pris atomiquement avec la modification (pas de lecture séparée)
+        before = db[name].find_one_and_update({"_id": oid}, {"$set": doc}, return_document=ReturnDocument.BEFORE)
     except DuplicateKeyError:
         raise ValidationError(DUP_MSG.format(vals[3]))
-    if not matched:
+    if before is None:
         return jsonify(error="Inconnu"), 404
+    audit.record([audit.entry("update", name, oid, before=before, after=doc)])
     rev.bump()
     return jsonify(ok=True)
 
@@ -216,6 +229,8 @@ def delete(name, rid):
         return jsonify(error="Inconnu"), 404
     oid = to_oid(rid)
     guard(name, oid)
-    db[name].delete_one({"_id": oid})
+    before = db[name].find_one_and_delete({"_id": oid})   # la ligne supprimée est conservée dans le journal
+    if before:
+        audit.record([audit.entry("delete", name, oid, before=before)])
     rev.bump()
     return jsonify(ok=True)

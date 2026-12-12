@@ -21,7 +21,7 @@ const Live=(()=>{
   const d=await api("/api/data");
   D=d;rev=d.rev??null;maps();
   if([...$("#fd").options].some(o=>o.value===fd))$("#fd").value=fd;   // maps() reconstruit la liste des délégations
-  if(V=="comptes"||V=="profil")return;                               // ces vues ne dépendent pas des données et contiennent des champs de saisie
+  if(V=="comptes"||V=="profil"||V=="journal")return;                               // ces vues ne dépendent pas des données et contiennent des champs de saisie
   if(window.Chart)Chart.defaults.animation=false;                     // pas de graphiques qui se redessinent en s'animant à chaque mise à jour
   render();
   const restore=()=>{                                                 // tableaux : la recherche, le focus et le défilement sont conservés

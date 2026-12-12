@@ -63,6 +63,10 @@ class Collection:
                     pool, dv = [p.lower() if isinstance(p, str) else p for p in pool], dv.lower()
                 if dv not in pool:
                     return False
+            elif isinstance(v, dict) and any(op in v for op in ("$lt", "$lte", "$gt", "$gte")):
+                for op, cmp in (("$lt", lambda a, b: a < b), ("$lte", lambda a, b: a <= b), ("$gt", lambda a, b: a > b), ("$gte", lambda a, b: a >= b)):
+                    if op in v and (dv is None or not cmp(dv, v[op])):
+                        return False
             elif isinstance(v, dict) and "$ne" in v:
                 if dv == v["$ne"]:
                     return False
@@ -111,6 +115,22 @@ class Collection:
             self.insert_one(doc)
         return types.SimpleNamespace(matched_count=0)
 
+    def find_one_and_update(self, flt, update, upsert=False, return_document=False):
+        """Comme pymongo : renvoie le document AVANT la modification (return_document=ReturnDocument.AFTER : après) ; None si absent."""
+        r = self._find(flt)
+        if not r:
+            return None
+        avant = dict(r[0])
+        r[0].update(update.get("$set", {}))
+        return dict(r[0]) if return_document else avant
+
+    def find_one_and_delete(self, flt):
+        r = self._find(flt)
+        if not r:
+            return None
+        self.docs.remove(r[0])
+        return dict(r[0])
+
     def delete_one(self, flt):
         r = self._find(flt)
         if r:
@@ -152,6 +172,7 @@ class MongoClient:
 def install():
     pm = types.ModuleType("pymongo")
     pm.ASCENDING, pm.DESCENDING, pm.MongoClient = 1, -1, MongoClient
+    pm.ReturnDocument = types.SimpleNamespace(BEFORE=False, AFTER=True)
     col = types.ModuleType("pymongo.collation")
     col.Collation = lambda **k: k
     err = types.ModuleType("pymongo.errors")

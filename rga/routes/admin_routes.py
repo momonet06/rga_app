@@ -1,23 +1,28 @@
 """Administration : comptes superviseurs et export Excel."""
+import datetime as dt
 import io
 import secrets
 
 from flask import Blueprint, jsonify, send_file
-from pymongo import ASCENDING
+from pymongo import ASCENDING, DESCENDING
 from werkzeug.security import generate_password_hash
 
 from pymongo.errors import DuplicateKeyError
 
+from ..audit import ACTIONS_FR, summary
 from ..auth import admin, set_user_hash
 from ..ctx import cfg, db
 from ..db import CI
 from ..exc import ValidationError
 from .. import clock
 from ..http import body
+from ..notes import TUNIS
 from ..validation import SHEETS
 from .data_routes import read_ref
 
 bp = Blueprint("admin", __name__)
+
+EXPORT_AUDIT_MAX = 50000   # entrées du journal exportées (les plus récentes) : borne la mémoire du classeur
 
 
 @bp.get("/api/users")
@@ -143,6 +148,12 @@ def export():
             ws.append([r.get(c) for c in sheet["cols"]])
             ws.cell(ws.max_row, 1).number_format = "dd/mm/yyyy"
             _as_text(ws)
+    ws = wb.create_sheet("Journal")   # piste d'audit : qui a créé / modifié / supprimé quoi (les plus récentes d'abord)
+    ws.append(["Date (heure de Tunis)", "Compte", "Nom", "Action", "Feuille", "Ligne", "Détail"])
+    for e in db.audit.find({}).sort("_id", DESCENDING).limit(EXPORT_AUDIT_MAX):
+        quand = e["at"].replace(tzinfo=dt.timezone.utc).astimezone(TUNIS).strftime("%d/%m/%Y %H:%M:%S")
+        ws.append([quand, e.get("actor"), e.get("actor_name"), ACTIONS_FR.get(e.get("action"), e.get("action")), e.get("sheet"), e.get("ref"), summary(e)])
+        _as_text(ws)
     for name, rows in read_ref().items():
         ws = wb.create_sheet("ref_" + name)
         if rows:

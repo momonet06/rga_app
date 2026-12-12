@@ -26,6 +26,9 @@ def ensure_indexes(db):
     db.notes.create_index([("mois", ASCENDING), ("role", ASCENDING), ("cle", ASCENDING)], unique=True, name="uniq_note_mois_role_cle")
     # Historique des notes (journal en ajout seul : une entrée par création, modification ou suppression)
     db.notes_history.create_index([("mois", ASCENDING), ("role", ASCENDING), ("cle", ASCENDING), ("changedAt", DESCENDING)], name="idx_notes_history")
+    # Piste d'audit des saisies (ajout seul) : consultation par ligne et par auteur, du plus récent au plus ancien
+    db.audit.create_index([("ref", ASCENDING), ("_id", DESCENDING)], name="idx_audit_ref")
+    db.audit.create_index([("actor", ASCENDING), ("_id", DESCENDING)], name="idx_audit_actor")
     # Filet de sécurité contre les doublons (saisies simultanées) : une seule ligne par date + ZDA + enquêteur.
     # Séparé des autres index : s'il existe déjà des doublons en base, il ne peut pas être créé ; la vérification
     # applicative (validation.check_unique_suivi) continue alors de s'appliquer et un avertissement est journalisé.

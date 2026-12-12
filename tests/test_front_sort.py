@@ -33,6 +33,21 @@ class TriDesColonnes(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("0 échec", r.stdout)
 
+    def test_vue_journal_des_saisies(self):
+        node = _node_et_jsdom()
+        if not node:
+            self.skipTest("Node.js + jsdom non disponibles")
+        r = subprocess.run([node, os.path.join("tests", "js", "journal.test.js")], cwd=RACINE, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0 échec", r.stdout)
+
+    def test_journal_est_reserve_a_l_administrateur_dans_la_page(self):
+        html = open(os.path.join(RACINE, "rga", "templates", "index.html"), encoding="utf-8").read()
+        self.assertRegex(html, r'<button data-v="journal" class="adm">')   # classe « adm » : visible seulement pour l'administrateur
+        self.assertIn('<section id="v-journal"', html)
+        self.assertIn('/static/js/journal.js?v={{V}}', html)
+        self.assertLess(html.index("tables.js"), html.index("journal.js"))   # journal.js utilise COLS de tables.js
+
     def test_page_charge_sort_js_avant_les_ecrans(self):
         html = open(os.path.join(RACINE, "rga", "templates", "index.html"), encoding="utf-8").read()
         self.assertIn('/static/js/sort.js?v={{V}}', html)

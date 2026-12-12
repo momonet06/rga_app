@@ -18,6 +18,7 @@ rga/
   device.py             cookie « appareil connu » (verrou de compte)
   validation.py         validation des lignes suivi / affectation (dates, délégation de la ZDA, affectations)
   integrity.py          contrôle d'intégrité des données existantes (lecture seule, `scripts/check_integrity.py`)
+  audit.py              piste d'audit des saisies (qui a créé / modifié / supprimé quoi) ; consultation : routes/audit_routes.py
   notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
   pdf.py                PDF des notes (ReportLab)
   report.py             rapport PDF d'avancement par délégation (calculs jour/semaine/mois + graphiques ReportLab)
@@ -26,14 +27,14 @@ rga/
   errors.py             erreurs JSON (API) et vraie page 404
   templates/index.html  gabarit de la page d'accueil (SEO)
   rev.py                numéro de révision des données (temps réel)
-  routes/               auth_routes, data_routes, admin_routes, live_routes, notes_routes, manual_routes, carto_routes, report_routes, site_routes
+  routes/               auth_routes, data_routes, admin_routes, audit_routes, live_routes, notes_routes, manual_routes, carto_routes, report_routes, site_routes
 static/
   css/app.css
-  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), dashboard, tables, account, carto (carte), notes (menu Note), live (temps réel), main
+  js/                   theme (clair/sombre), core, fx (animations), session (inactivité), sort (tri des colonnes), dashboard, tables, account, journal (piste d'audit), carto (carte), notes (menu Note), live (temps réel), main
   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
-tests/                  229 tests, sans MongoDB ni réseau (python -m unittest discover -s tests -t .)
+tests/                  290 tests, sans MongoDB ni réseau (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
 
@@ -96,6 +97,22 @@ le verrou de compte ne le concerne plus. Un attaquant n'a pas ce cookie, pour lu
 - Le cookie ne remplace jamais le mot de passe et ne lève pas les limites par IP ni par couple (IP, identifiant).
 - Il devient invalide si le mot de passe change (réinitialisation, changement), si `SECRET_KEY` change, ou après 30 jours.
 - Premier accès depuis un nouvel appareil **pendant** une attaque : refusé (429) jusqu'à la fin du verrou (5 min). C'est le compromis assumé.
+
+## Tri des colonnes
+
+Dans tous les tableaux, un clic (ou Entrée / Espace au clavier) sur un en-tête trie : croissant, puis décroissant, puis ordre d'origine. Le tri comprend les nombres (`1 250`), les pourcentages, les dates `jj/mm/aaaa` et le texte (sans tenir compte de la casse ni des accents) ; les cellules vides restent en dernier.
+Dans « Suivi journalier » et « Affectations », il s'applique à **toutes** les lignes, pas seulement aux 200 affichées, et se combine avec la recherche. Il est conservé quand l'écran se rafraîchit.
+Tests : `npm install --no-save jsdom` (une fois, à la racine) ; la suite habituelle exécute alors les tests du front avec Node (ignorés si Node ou jsdom sont absents).
+
+## Piste d'audit des saisies
+
+Chaque création, modification ou suppression d'une ligne de **suivi** ou d'**affectation** (saisie simple, groupée, ou faite par l'administrateur) ajoute une entrée dans la collection MongoDB `audit` : date (UTC), compte et rôle de l'auteur, action, feuille, identifiant de la ligne et valeurs concernées (création : valeurs saisies ; modification : seulement les champs changés, `avant → après` ; suppression : la ligne supprimée est conservée). Une saisie groupée partage un même identifiant de lot (`batch`). Une modification qui ne change aucune valeur, un refus (403, 400…) ou une erreur ne laissent aucune entrée.
+
+- **Consultation** : onglet **Journal** (administrateur uniquement) avec filtres feuille / action / compte et « Afficher plus » ; API `GET /api/audit?sheet=&action=&actor=&ref=&limit=&before=` ; feuille **Journal** dans l'export Excel (les 50 000 entrées les plus récentes).
+- **Lecture seule** : l'application ne modifie ni ne supprime jamais une entrée. Pour une garantie plus forte, donner à l'utilisateur MongoDB de l'application un rôle sans `update`/`remove` sur `audit`.
+- Les lignes portent aussi `created_by`, `created_at`, `updated_by`, `updated_at` (jamais envoyés au navigateur ni exportés dans les feuilles de données).
+- **Limite connue** : l'entrée est écrite juste après la ligne, sans transaction. Si MongoDB tombe entre les deux, la saisie est conservée et l'entrée complète est écrite dans les journaux de l'application (`audit_ecriture_echec`, niveau ERROR) pour qu'aucune trace ne se perde en silence.
+- **Volume** : environ 300 octets par entrée ; archiver ou purger périodiquement (export puis suppression directe dans MongoDB).
 
 ## Contrôles de cohérence des saisies
 
