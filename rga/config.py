@@ -3,6 +3,8 @@ import datetime as dt
 import os
 import re
 
+from . import totp
+
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -59,6 +61,7 @@ class Settings:
         self.password = g("APP_PASSWORD", "")
         self.secret_key = g("SECRET_KEY", "")
         self.admin_login = g("ADMIN_LOGIN", "admin").strip().lower()
+        self.admin_totp_secret = g("ADMIN_TOTP_SECRET", "").strip()   # double authentification de l'administrateur (voir README)
         self.mongo_uri = g("MONGO_URI", "")
         self.mongo_db = g("MONGO_DB", "rga")
         self.public_url = g("PUBLIC_URL", "https://rga-app.onrender.com").rstrip("/")
@@ -75,6 +78,12 @@ class Settings:
         self._validate()
 
     def _validate(self):
+        self.admin_totp_key = None
+        if self.admin_totp_secret:   # vérifié aussi hors production : un secret invalide ne doit pas passer inaperçu
+            try:
+                self.admin_totp_key = totp.normalize(self.admin_totp_secret)
+            except ValueError as e:
+                raise RuntimeError(f"ADMIN_TOTP_SECRET invalide ({e}) : base32 attendu, genere par scripts/totp_setup.py")
         if self.production:   # refuse de démarrer en production avec une configuration faible (définir DEV=1 en local)
             if self.password in ("", "changeme") or len(self.password) < 12:
                 raise RuntimeError("APP_PASSWORD doit etre defini (12 caracteres minimum) en production.")

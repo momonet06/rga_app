@@ -49,6 +49,7 @@
   <form id="lf" autocomplete="on">
    <label>Identifiant<input id="lg" name="username" autocomplete="username" autocapitalize="none" required autofocus></label>
    <label style="margin-top:8px">Mot de passe<input type="password" id="pw" name="password" autocomplete="current-password" required></label>
+   <label id="tl" style="margin-top:8px;display:none">Code de vérification (application d’authentification)<input id="tp" name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="7" pattern="[0-9 ]{6,7}"></label>
    <p id="lerr" role="alert"></p>
    <button class="btn p" id="lb" style="width:100%">Se connecter</button>
   </form>

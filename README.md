@@ -14,6 +14,8 @@ rga/
   auth.py               sessions, décorateurs @auth / @admin, expiration par inactivité
   security.py           HTTPS, CSRF, en-têtes (CSP stricte), cache, compression gzip
   throttle.py           limiteur de tentatives de connexion
+  totp.py, mfa.py       double authentification de l'administrateur (TOTP, RFC 6238)
+  device.py             cookie « appareil connu » (verrou de compte)
   validation.py         validation des lignes suivi / affectation (dates, délégation de la ZDA, affectations)
   integrity.py          contrôle d'intégrité des données existantes (lecture seule, `scripts/check_integrity.py`)
   notes.py              notation mensuelle : barèmes, catégories, validation (logique pure)
@@ -55,6 +57,7 @@ python -m unittest discover -s tests -t .   # aucune connexion MongoDB : base fa
 | `PUBLIC_URL` | URL publique : canonical, Open Graph, `robots.txt`, `sitemap.xml` |
 | `SESSION_IDLE_SECONDS` | expiration par inactivité, défaut **300 (5 min)** |
 | `SESSION_MAX_SECONDS` | durée absolue maximale d'une session, défaut 28800 (8 h) |
+| `ADMIN_TOTP_SECRET` | secret TOTP de l'administrateur (base32, généré par `scripts/totp_setup.py`) : active la double authentification |
 | `SUIVI_MIN_DATE` | premier jour de campagne (AAAA-MM-JJ, défaut `2026-01-01`) : une saisie de suivi ne peut être ni antérieure, ni postérieure à aujourd'hui (heure de Tunis) |
 | `OWNER_NAME`, `OWNER_PHONE` | coordonnées affichées **uniquement à l'administrateur connecté** |
 
@@ -67,6 +70,32 @@ Par défaut (sans `DEV=1`), l'application se comporte comme en production : elle
   (un seul worker : le limiteur de tentatives de connexion est en mémoire)
 - Health check : `/healthz`
 - `runtime.txt` n'est pas lu par Render : la version de Python est fixée par la variable `PYTHON_VERSION` (voir `render.yaml`, ou le tableau de bord pour un service créé à la main).
+
+## Double authentification de l'administrateur (TOTP)
+
+Le compte administrateur voit et exporte toutes les données : en plus du mot de passe, il peut exiger un code à 6 chiffres
+renouvelé toutes les 30 s (Google Authenticator, Microsoft Authenticator, Aegis, FreeOTP…). Aucune dépendance supplémentaire.
+
+1. `python scripts/totp_setup.py` : génère le secret, l'affiche (clé à saisir ou adresse `otpauth://`) et vérifie un premier code.
+2. Définir `ADMIN_TOTP_SECRET` chez l'hébergeur (Render : *Environment*), redéployer.
+3. À la connexion, après le mot de passe, le formulaire demande le code. Un code ne sert qu'une fois ; ±30 s de décalage d'horloge sont tolérés.
+
+- **Facultatif au déploiement** : sans `ADMIN_TOTP_SECRET`, rien ne change (un avertissement est écrit au démarrage en production).
+  L'imposer d'emblée vous aurait enfermé dehors lors de la mise à jour.
+- **Téléphone perdu** : retirer `ADMIN_TOTP_SECRET`, redéployer, puis refaire la procédure. Garder le secret dans un gestionnaire de mots de passe.
+- Un code faux compte comme un échec ; au-delà de 10 codes faux pour le compte, plus aucun essai pendant 5 min.
+- Les superviseurs et observateurs ne sont pas concernés. Le secret n'est jamais journalisé.
+
+## Verrou de compte et « appareil connu »
+
+Le verrou par compte (20 échecs, toutes IP confondues) protège contre les attaques réparties, mais permettait à n'importe qui de **bloquer l'administrateur
+ou un superviseur indéfiniment**, même avec le bon mot de passe. Un simple ralentissement n'y change rien (un attaquant patient occupe le créneau en permanence).
+Maintenant, un navigateur qui s'est déjà connecté avec succès reçoit un cookie signé (HttpOnly, 30 jours) lié au compte **et** à son mot de passe actuel :
+le verrou de compte ne le concerne plus. Un attaquant n'a pas ce cookie, pour lui le verrou reste entier.
+
+- Le cookie ne remplace jamais le mot de passe et ne lève pas les limites par IP ni par couple (IP, identifiant).
+- Il devient invalide si le mot de passe change (réinitialisation, changement), si `SECRET_KEY` change, ou après 30 jours.
+- Premier accès depuis un nouvel appareil **pendant** une attaque : refusé (429) jusqu'à la fin du verrou (5 min). C'est le compromis assumé.
 
 ## Contrôles de cohérence des saisies
 

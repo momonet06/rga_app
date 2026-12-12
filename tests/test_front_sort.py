@@ -1,4 +1,4 @@
-"""Tri par colonne côté navigateur : exécute tests/js/sort.test.js (jsdom). Ignoré si Node.js ou jsdom sont absents
+"""Comportement côté navigateur (tri des colonnes, connexion 2FA) : exécute tests/js/*.test.js (jsdom). Ignoré si Node.js ou jsdom sont absents
 (en local : `npm install --no-save jsdom` à la racine ; la CI l'installe)."""
 import os
 import shutil
@@ -22,6 +22,14 @@ class TriDesColonnes(unittest.TestCase):
         if not node:
             self.skipTest("Node.js + jsdom non disponibles")
         r = subprocess.run([node, os.path.join("tests", "js", "sort.test.js")], cwd=RACINE, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0 échec", r.stdout)
+
+    def test_parcours_de_connexion_avec_2fa(self):
+        node = _node_et_jsdom()
+        if not node:
+            self.skipTest("Node.js + jsdom non disponibles")
+        r = subprocess.run([node, os.path.join("tests", "js", "login.test.js")], cwd=RACINE, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("0 échec", r.stdout)
 

@@ -8,6 +8,7 @@ from werkzeug.security import generate_password_hash
 from .cache import PayloadCache
 from .routes.carto_routes import CARTO_TTL
 from .config import BASE, Settings
+from . import mfa
 from .db import init_db
 from .errors import register_errors
 from .routes import register_routes
@@ -24,6 +25,9 @@ def create_app(env=None, dotenv=True):
     app.secret_key = s.secret_key or os.urandom(32)   # en production : obligatoire (vérifié dans Settings)
     app.extensions["rga.settings"] = s
     app.extensions["rga.throttle"] = Throttle()
+    mfa.init(app)
+    if s.production and not s.admin_totp_key:
+        app.logger.warning("ADMIN_TOTP_SECRET non defini : double authentification de l'administrateur desactivee (recommandee, voir README)")
     app.extensions["rga.data_cache"] = PayloadCache()
     app.extensions["rga.carto_cache"] = PayloadCache(ttl=CARTO_TTL, max_items=64)   # géométries : changent rarement, un élément par périmètre
     app.extensions["rga.admin_hash"] = generate_password_hash(s.password or "changeme")

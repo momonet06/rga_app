@@ -29,7 +29,7 @@ async function api(u,o={}){
  catch(e){throw new Error("Connexion impossible")}
  const j=await r.json().catch(()=>({}));
  if(r.status===401&&u!="/api/login"){endSession(j.expired?"expired":"invalid");throw new Error(j.expired?msgExpired():MSG_INVALID)}
- if(!r.ok)throw new Error(ERR_MSG[j.error]||j.error||ERR_HTTP[r.status]||"Erreur");
+ if(!r.ok){const e=new Error(ERR_MSG[j.error]||j.error||ERR_HTTP[r.status]||"Erreur");e.data=j;throw e}
  return j}
 
 /* Télécharge un PDF protégé par la session (fetch + lien temporaire) : session expirée = retour à la connexion, au lieu de télécharger une réponse d'erreur. */

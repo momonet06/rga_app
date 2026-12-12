@@ -76,6 +76,7 @@ def session_payload():
         out["code"] = session.get("uid")
     if ok and session.get("role") == "admin":
         out["contact"] = {"name": cfg.owner_name, "phone": cfg.owner_phone}   # visible seulement une fois connecté
+        out["totp"] = cfg.admin_totp_key is not None
     return out
 
 

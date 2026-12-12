@@ -18,6 +18,8 @@ services:
         sync: false
       - key: MONGO_URI
         sync: false
+      - key: ADMIN_TOTP_SECRET   # double authentification admin (recommandee) : python scripts/totp_setup.py
+        sync: false
       - key: MONGO_DB
         value: rga
       - key: ADMIN_LOGIN

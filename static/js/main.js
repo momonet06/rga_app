@@ -3,8 +3,9 @@
 
 $("#lf").onsubmit=async e=>{
  e.preventDefault();const b=$("#lb");b.disabled=true;b.setAttribute("aria-busy","true");$("#lerr").textContent="";
- try{const s=await api("/api/login",{method:"POST",body:JSON.stringify({login:$("#lg").value,password:$("#pw").value})});$("#pw").value="";enter(s)}
- catch(x){$("#lerr").textContent=x.message;FX.pop($("#lerr"));FX.shake($(".login-card"))}
+ try{const s=await api("/api/login",{method:"POST",body:JSON.stringify({login:$("#lg").value,password:$("#pw").value,totp:$("#tp").value})});$("#pw").value="";$("#tp").value="";$("#tl").style.display="none";enter(s)}
+ catch(x){if(x.data&&x.data.totp_required){$("#tl").style.display="";$("#tp").focus()}   // administrateur avec double authentification : le serveur réclame le code
+  $("#lerr").textContent=x.message;FX.pop($("#lerr"));FX.shake($(".login-card"))}
  finally{b.disabled=false;b.removeAttribute("aria-busy")}};
 
 function enter(s){

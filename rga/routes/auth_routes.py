@@ -4,6 +4,7 @@ import re
 from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from .. import device, mfa
 from ..auth import auth, begin_session, fingerprint, get_user, mark_presence, session_payload, set_user_hash
 from ..ctx import admin_hash, cfg, db, throttle
 from ..db import CI
@@ -32,6 +33,24 @@ def too_many(wait):
 
 ACCOUNT_MAX_FAILS = 20   # échecs cumulés sur un même identifiant, toutes IP confondues (verrou par compte)
 IP_MAX_FAILS = 30        # échecs cumulés depuis une même IP, tous identifiants confondus
+MFA_MAX_FAILS = 10       # codes de vérification faux pour un même compte (même mot de passe juste : ça ne se devine pas)
+
+
+def find_account(ident):
+    """Compte de l'identifiant : dict(role, name, sup, uid, hash, seal, must), ou None s'il n'existe pas / n'a pas de mot de passe.
+    `seal` : valeur stable liée au mot de passe, pour le cookie « appareil connu » (le hash de l'admin change à chaque démarrage)."""
+    if ident.lower() == cfg.admin_login:
+        return dict(role="admin", name="Administrateur", sup=None, uid=None, hash=admin_hash(), seal=cfg.password, must=False)
+    if not ident:
+        return None
+    s, kind = db.supervisors.find_one({"code": ident}, collation=CI), "superviseur"
+    if not s:   # sinon, compte observateur (lecture seule)
+        s, kind = db.observers.find_one({"code": ident}, collation=CI), "observateur"
+    u = get_user(s["code"]) if s else None
+    if not u:
+        return None
+    return dict(role=kind, name=s["nom"], sup=s["code"] if kind == "superviseur" else None, uid=s["code"],
+                hash=u["hash"], seal=u["hash"], must=bool(u.get("must_change")))
 
 
 @bp.post("/api/login")
@@ -39,39 +58,49 @@ def login():
     ip = request.remote_addr or "?"
     d = body()
     ident, pw = str(d.get("login", "")).strip()[:64], str(d.get("password", ""))[:256]
-    # trois clés : (ip, identifiant), identifiant seul (verrou du compte) et ip seule (pulvérisation de mots de passe)
-    k_pair, k_acct, k_ip = ("login", ip, ident.lower()), ("acct", ident.lower()), ("ip", ip)
-    wait = throttle.retry_after(k_pair, k_acct, k_ip)
+    code = str(d.get("totp", "")).strip()[:16]
+    # clés : (ip, identifiant), identifiant seul (verrou du compte), ip seule (pulvérisation de mots de passe), codes de vérification
+    k_pair, k_acct, k_ip, k_mfa = ("login", ip, ident.lower()), ("acct", ident.lower()), ("ip", ip), ("mfa", ident.lower())
+    # « Appareil connu » : ce navigateur s'est déjà connecté à ce compte (cookie signé, device.py) => le verrou de COMPTE ne s'applique
+    # pas à lui (sinon quelques IP suffisaient à bloquer l'administrateur). Lecture en base seulement si le cookie est présent.
+    acc, dev_ok = None, False
+    if request.cookies.get(device.name()):
+        acc = find_account(ident)
+        dev_ok = device.known(ident, acc)
+    wait = throttle.retry_after(k_pair, k_ip, k_mfa, *(() if dev_ok else (k_acct,)))
     if wait > 0:
         current_app.logger.info("login_bloque ip=%s compte=%s attente=%ds", ip, who(ident), int(wait) + 1)
         return too_many(wait)
-    ok, role, name, sup, pw_hash, must, uid = False, None, None, None, None, False, None
-    if ident.lower() == cfg.admin_login:
-        ok = check_password_hash(admin_hash(), pw)
-        role, name = "admin", "Administrateur"
-    else:
-        kind = "superviseur"
-        s = db.supervisors.find_one({"code": ident}, collation=CI) if ident else None
-        if not s and ident:   # sinon, compte observateur (lecture seule)
-            s, kind = db.observers.find_one({"code": ident}, collation=CI), "observateur"
-        u = get_user(s["code"]) if s else None
-        ok = check_password_hash(u["hash"] if u else DUMMY, pw) and bool(u)
-        if ok:
-            role, name, pw_hash, must, uid = kind, s["nom"], u["hash"], bool(u.get("must_change")), s["code"]
-            sup = s["code"] if kind == "superviseur" else None
+    acc = acc or find_account(ident)
+    ok = check_password_hash(acc["hash"] if acc else DUMMY, pw) and bool(acc)   # hash factice si le compte n'existe pas : même durée
+    mfa_failed = False
+    if ok and acc["role"] == "admin" and mfa.enabled():
+        if not code:   # mot de passe juste, second facteur attendu : pas un échec (le navigateur redemande avec le code)
+            current_app.logger.info("login_2fa_requis ip=%s compte=%s", ip, who(ident))
+            return jsonify(error="Code de vérification requis", totp_required=True), 401
+        if not mfa.accept(code):
+            ok, mfa_failed = False, True
     if ok:
         # ne remet à zéro que les compteurs de CET identifiant : jamais celui de l'IP, ni ceux d'un autre compte
         throttle.reset(k_pair)
         throttle.reset(k_acct)
-        begin_session(role, name, sup, pw_hash, must, uid)
-        if sup:
-            mark_presence(sup, login=True)
-        current_app.logger.info("login_ok ip=%s compte=%s role=%s", ip, who(ident), role)
-        return jsonify(session_payload())
-    current_app.logger.warning("login_echec ip=%s compte=%s", ip, who(ident))   # sans cette trace, une attaque par force brute reste invisible
+        throttle.reset(k_mfa)
+        begin_session(acc["role"], acc["name"], acc["sup"], acc["hash"] if acc["role"] != "admin" else None, acc["must"], acc["uid"])
+        if acc["sup"]:
+            mark_presence(acc["sup"], login=True)
+        current_app.logger.info("login_ok ip=%s compte=%s role=%s 2fa=%s", ip, who(ident), acc["role"],
+                                "oui" if acc["role"] == "admin" and mfa.enabled() else "non")
+        resp = jsonify(session_payload())
+        device.issue(resp, ident, acc)
+        return resp
+    current_app.logger.warning("login_echec ip=%s compte=%s%s", ip, who(ident), " cause=code_2fa" if mfa_failed else "")   # sans cette trace, une attaque par force brute reste invisible
     throttle.fail(k_pair)
-    throttle.fail(k_acct, ACCOUNT_MAX_FAILS)
+    if not dev_ok:
+        throttle.fail(k_acct, ACCOUNT_MAX_FAILS)
     throttle.fail(k_ip, IP_MAX_FAILS)
+    if mfa_failed:
+        throttle.fail(k_mfa, MFA_MAX_FAILS)
+        return jsonify(error="Code de vérification incorrect", totp_required=True), 401
     return jsonify(error="Identifiant ou mot de passe incorrect"), 401   # refus immédiat : aucun thread bloqué par un sleep
 
 

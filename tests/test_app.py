@@ -741,11 +741,13 @@ class ProductionTests(unittest.TestCase):
         with mock.patch("time.sleep"):
             r = self.c.post("/api/login", json={"login": "admin", "password": ENV["APP_PASSWORD"]},
                             headers={"X-Forwarded-Proto": "https"}, base_url="https://localhost")
-        cookie = r.headers["Set-Cookie"]
-        self.assertTrue(cookie.startswith("__Host-rga="), cookie)
-        for flag in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"):
-            self.assertIn(flag, cookie)
-        self.assertNotIn("Domain", cookie)
+        cookies = r.headers.getlist("Set-Cookie")
+        for prefix in ("__Host-rga=", "__Host-rga_dev="):   # session, et cookie « appareil connu » (device.py)
+            cookie = next((c for c in cookies if c.startswith(prefix)), None)
+            self.assertIsNotNone(cookie, (prefix, cookies))
+            for flag in ("Secure", "HttpOnly", "SameSite=Lax", "Path=/"):
+                self.assertIn(flag, cookie)
+            self.assertNotIn("Domain", cookie)
 
 class ConfigTests(unittest.TestCase):
     def test_production_refuses_weak_config(self):
