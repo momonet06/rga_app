@@ -232,3 +232,6 @@ suivi_rga.xlsx
 !.env.example
 # Dependances JS de test (jsdom), installees en local ou par la CI
 node_modules/
+
+# Fichiers de patch générés (à appliquer avec git am, pas à versionner)
+*.patch
