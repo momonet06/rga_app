@@ -70,6 +70,18 @@ def delegation_of_zda(zda):
     return d.get("nom") if d else None
 
 
+def preload_zda(zs, memo):
+    """Prépare `memo` pour valider un lot d'affectations : existence de chaque ZDA et sa délégation, en 3 requêtes au total
+    (une par niveau du référentiel : zda, secteurs, délégations) au lieu de 3 requêtes par ZDA. Sans cela, 200 ZDA = ~1 000 allers-retours MongoDB."""
+    zs = list(zs)
+    zdas = {z["code"]: z.get("sect") for z in db.zda.find({"code": {"$in": zs}}, {"code": 1, "sect": 1})}
+    sects = {s["code"]: s.get("deleg") for s in db.sectors.find({"code": {"$in": [v for v in set(zdas.values()) if v is not None]}}, {"code": 1, "deleg": 1})}
+    noms = {x["code"]: x.get("nom") for x in db.delegations.find({"code": {"$in": [v for v in set(sects.values()) if v is not None]}}, {"code": 1, "nom": 1})}
+    for z in zs:
+        memo[("exists", z)] = z in zdas
+        memo[("deleg", z)] = noms.get(sects.get(zdas.get(z)))
+
+
 def check_delegation(deleg, zda, memo=None):
     """La délégation saisie doit être celle de la ZDA : sinon un superviseur pourrait créditer ses entretiens à une autre délégation
     (le tableau de bord et le rapport PDF regroupent par `Delegation`). Référentiel incomplet : on ne bloque pas.
@@ -88,7 +100,12 @@ def check_delegation(deleg, zda, memo=None):
 def check_affectation(v, memo=None):
     """Une affectation vise une ZDA du référentiel, dans la délégation de cette ZDA, pour un superviseur existant."""
     zda, deleg, sup = v[3], v[1], v[4]
-    if not db.zda.count_documents({"code": zda}, limit=1):
+    existe = memo.get(("exists", zda)) if memo is not None else None
+    if existe is None:
+        existe = db.zda.count_documents({"code": zda}, limit=1) > 0
+        if memo is not None:
+            memo[("exists", zda)] = existe
+    if not existe:
         raise ValidationError(f"ZDA {zda} inconnue")
     check_delegation(deleg, zda, memo)
     key = ("sup", sup)

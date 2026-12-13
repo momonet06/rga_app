@@ -5,6 +5,7 @@ from urllib.parse import urlparse
 from flask import g, jsonify, redirect, request, session
 
 from . import clock
+from .auth import session_revoked
 
 UNSAFE = {"POST", "PUT", "DELETE", "PATCH"}
 NO_REFRESH = {"/api/session", "/api/presence", "/api/changes"}   # lecture seule : ne prolonge pas la session
@@ -53,6 +54,9 @@ def init_security(app, s):
     def enforce_idle():
         """Expire la session après `idle_seconds` sans requête (5 min par défaut) ou après la durée absolue."""
         if not session.get("ok"):
+            return
+        if session_revoked():
+            session.clear()
             return
         now = clock.now()
         if now - session.get("last", 0) > s.idle_seconds or now - session.get("t0", 0) > s.max_session_seconds:

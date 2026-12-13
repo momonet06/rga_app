@@ -5,7 +5,7 @@ from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .. import device, mfa
-from ..auth import auth, begin_session, fingerprint, get_user, mark_presence, session_payload, set_user_hash
+from ..auth import auth, begin_session, fingerprint, get_user, mark_presence, revoke, session_payload, set_user_hash
 from ..ctx import admin_hash, cfg, db, throttle
 from ..db import CI
 from ..http import body
@@ -85,7 +85,7 @@ def login():
         throttle.reset(k_pair)
         throttle.reset(k_acct)
         throttle.reset(k_mfa)
-        begin_session(acc["role"], acc["name"], acc["sup"], acc["hash"] if acc["role"] != "admin" else None, acc["must"], acc["uid"])
+        begin_session(acc["role"], acc["name"], acc["sup"], acc["seal"], acc["must"], acc["uid"])
         if acc["sup"]:
             mark_presence(acc["sup"], login=True)
         current_app.logger.info("login_ok ip=%s compte=%s role=%s 2fa=%s", ip, who(ident), acc["role"],
@@ -108,6 +108,7 @@ def login():
 def logout():
     if session.get("ok") and session.get("role") == "superviseur":
         mark_presence(session.get("sup"), online=False)   # déconnexion volontaire : hors ligne immédiatement
+    revoke(session.get("sid"))   # le cookie copié avant la déconnexion ne doit plus servir
     session.clear()
     return jsonify(ok=True)
 

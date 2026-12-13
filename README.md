@@ -34,7 +34,7 @@ static/
   assets/               logo, Chart.js et Leaflet (chargés seulement après connexion), motion.min.js (animations)
 scripts/migrate_to_mongo.py   import unique Excel/JSON -> MongoDB
 scripts/motion/entry.js       point d'entrée pour régénérer static/assets/motion.min.js
-tests/                  290 tests, sans MongoDB ni réseau (python -m unittest discover -s tests -t .)
+tests/                  303 tests, sans MongoDB ni réseau (python -m unittest discover -s tests -t .)
 render.yaml             blueprint Render (optionnel)
 ```
 
@@ -133,6 +133,21 @@ python scripts/check_integrity.py     # MONGO_URI / MONGO_DB dans l'environnemen
 `login_ok`, `login_echec` et `login_bloque` sont écrits dans les journaux (niveau INFO/WARNING) avec l'adresse IP et le code du compte. Le mot de passe n'est jamais écrit ;
 un identifiant qui n'a pas la forme d'un code (S01, O02, admin) est remplacé par `?` (un mot de passe tapé dans le mauvais champ ne doit pas finir dans les journaux).
 Les adresses IP étant des données personnelles, limiter la durée de conservation des journaux de l'hébergeur.
+
+## Déconnexion et révocation des sessions
+
+La session est un cookie signé côté navigateur. Une déconnexion **révoque** aussi son identifiant côté serveur : un cookie copié avant la déconnexion (poste partagé, malware) n'ouvre plus rien, pour tous les rôles. La liste des sessions révoquées est en mémoire, bornée (5 000) et s'efface d'elle-même (une entrée ne sert que `IDLE_SECONDS` + 1 min).
+La session de l'administrateur est liée à `APP_PASSWORD` : **changer ce mot de passe déconnecte immédiatement toutes les sessions admin** (celles ouvertes avant la mise à jour de l'application doivent aussi se reconnecter une fois). Les sessions d'un superviseur ou d'un observateur sont, comme avant, invalidées par un changement ou une réinitialisation de leur mot de passe.
+
+## Performances (mesurées, 30 000 lignes de suivi)
+
+| Opération | Avant | Après |
+|---|---|---|
+| Export Excel `/api/export` | 154 s (au-delà du délai gunicorn de 60 s : échec) | 1,8 s |
+| Affectation de 200 ZDA en une fois | ~1 000 requêtes MongoDB | 8 |
+| `/api/data` après une écriture (administrateur / un superviseur) | 72 ms / 38 ms | inchangé (déjà compressé en gzip) |
+
+L'export était quadratique : `ws.max_row` d'openpyxl recalcule le maximum de toutes les cellules à chaque appel, et il était appelé deux fois par ligne. Le numéro de ligne est maintenant compté localement (tests : `ExportExcel`, `AffectationEnLot`).
 
 ## Expiration de session (5 minutes)
 

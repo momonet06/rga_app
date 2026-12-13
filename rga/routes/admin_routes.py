@@ -127,11 +127,24 @@ def observers_del(code):
     return jsonify(ok=True)
 
 
-def _as_text(ws):
-    """Une valeur commençant par « = » reste du texte (anti formula-injection)."""
-    for c in ws[ws.max_row]:
-        if c.data_type == "f":
-            c.data_type = "s"
+class _Feuille:
+    """Écrit des lignes dans une feuille openpyxl en temps constant par ligne.
+
+    Avant, chaque ligne appelait `ws.max_row`, qu'openpyxl recalcule sur toutes les cellules à chaque appel : l'export devenait
+    quadratique (154 s pour 30 000 lignes, mesuré ; gunicorn coupe à 60 s, donc l'export échouait). Ici le numéro de ligne est compté.
+    """
+
+    def __init__(self, ws):
+        self.ws, self.n = ws, 0
+
+    def ligne(self, valeurs, date_col1=False):
+        self.ws.append(valeurs)
+        self.n += 1
+        if date_col1:
+            self.ws.cell(self.n, 1).number_format = "dd/mm/yyyy"
+        for j, v in enumerate(valeurs, 1):
+            if isinstance(v, str) and v.startswith("="):   # une valeur commençant par « = » reste du texte (anti formula-injection)
+                self.ws.cell(self.n, j).data_type = "s"
 
 
 @bp.get("/api/export")
@@ -142,25 +155,22 @@ def export():
     wb = Workbook()
     wb.remove(wb.active)
     for name, sheet in SHEETS.items():
-        ws = wb.create_sheet(name)
-        ws.append(sheet["cols"])
+        f = _Feuille(wb.create_sheet(name))
+        f.ligne(sheet["cols"])
         for r in db[name].find().sort("_id", ASCENDING):
-            ws.append([r.get(c) for c in sheet["cols"]])
-            ws.cell(ws.max_row, 1).number_format = "dd/mm/yyyy"
-            _as_text(ws)
-    ws = wb.create_sheet("Journal")   # piste d'audit : qui a créé / modifié / supprimé quoi (les plus récentes d'abord)
-    ws.append(["Date (heure de Tunis)", "Compte", "Nom", "Action", "Feuille", "Ligne", "Détail"])
+            f.ligne([r.get(c) for c in sheet["cols"]], date_col1=True)
+    f = _Feuille(wb.create_sheet("Journal"))   # piste d'audit : qui a créé / modifié / supprimé quoi (les plus récentes d'abord)
+    f.ligne(["Date (heure de Tunis)", "Compte", "Nom", "Action", "Feuille", "Ligne", "Détail"])
     for e in db.audit.find({}).sort("_id", DESCENDING).limit(EXPORT_AUDIT_MAX):
         quand = e["at"].replace(tzinfo=dt.timezone.utc).astimezone(TUNIS).strftime("%d/%m/%Y %H:%M:%S")
-        ws.append([quand, e.get("actor"), e.get("actor_name"), ACTIONS_FR.get(e.get("action"), e.get("action")), e.get("sheet"), e.get("ref"), summary(e)])
-        _as_text(ws)
+        f.ligne([quand, e.get("actor"), e.get("actor_name"), ACTIONS_FR.get(e.get("action"), e.get("action")), e.get("sheet"), e.get("ref"), summary(e)])
     for name, rows in read_ref().items():
         ws = wb.create_sheet("ref_" + name)
         if rows:
-            ws.append(list(rows[0].keys()))
+            f = _Feuille(ws)
+            f.ligne(list(rows[0].keys()))
             for r in rows:
-                ws.append(list(r.values()))
-                _as_text(ws)
+                f.ligne(list(r.values()))
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)

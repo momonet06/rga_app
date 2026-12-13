@@ -280,3 +280,92 @@ class ControleIntegrite(Contexte):
                           "affectation_zda_inconnue": 1, "affectation_superviseur_inconnu": 1})
         self.assertEqual(res["suivi_delegation_incoherente"]["exemples"][0]["attendue"], "Nabeul")
         self.assertEqual((len(self.db.suivi.docs), len(self.db.affectation.docs)), avant)   # lecture seule
+
+
+class ExportExcel(Contexte):
+    """/api/export : exact (formats, anti-injection de formules) et rapide à volume réaliste."""
+
+    def classeur(self):
+        import io
+        from openpyxl import load_workbook
+        r = self.adm.get("/api/export")
+        self.assertEqual(r.status_code, 200)
+        return load_workbook(io.BytesIO(r.data))
+
+    def test_formule_reste_du_texte_et_date_formatee(self):
+        self.db.supervisors.insert_one({"code": "S09", "nom": "=1+1"})     # un nom saisi par un administrateur ne doit jamais être évalué par Excel
+        self.ali.post("/api/suivi", json=self.suivi())
+        wb = self.classeur()
+        sups = wb["ref_supervisors"]
+        cellules = [c for row in sups.iter_rows(min_row=2) for c in row if c.value == "=1+1"]
+        self.assertTrue(cellules, "la valeur doit être exportée")
+        self.assertTrue(all(c.data_type == "s" for c in cellules), "doit rester du texte, pas une formule")
+        self.assertEqual(wb["suivi"]["A2"].number_format, "dd/mm/yyyy")
+        self.assertEqual(wb["suivi"].max_row, 2)
+
+    def test_export_rapide_avec_20000_lignes(self):
+        """Avant : coût quadratique (ws.max_row recalculé à chaque ligne), ~85 s pour 20 000 lignes, au-delà du délai gunicorn de 60 s."""
+        import time
+        base = dt.datetime(2026, 9, 1)
+        self.db.suivi.insert_many([{"date_jour": base + dt.timedelta(days=i % 60), "Delegation": "Nabeul", "ZDA": 101,
+                                    "Interviewer": "Enq1", "nbre_Entretien": i % 9} for i in range(20000)])
+        t = time.perf_counter()
+        wb = self.classeur()
+        duree = time.perf_counter() - t
+        self.assertEqual(wb["suivi"].max_row, 20001)
+        self.assertLess(duree, 20, f"export trop lent : {duree:.1f} s")
+
+
+class AffectationEnLot(Contexte):
+    """200 ZDA en une requête : nombre d'allers-retours MongoDB borné (chacun coûte plusieurs ms avec un MongoDB distant)."""
+
+    LOT = {"Jour": "2026-11-05", "Delegation": "Nabeul", "Secteur": "S1", "Supervisor": "Ali"}
+
+    def setUp(self):
+        super().setUp()
+        for i in range(200):
+            self.db.zda.insert_one({"code": 5000 + i, "sect": "S1", "expl": 10})
+
+    def lecture_ops(self, fonction):
+        from tests import fakes
+        compte = {"n": 0}
+        originaux = {}
+        for nom in ("find", "find_one", "count_documents", "distinct"):
+            originaux[nom] = getattr(fakes.Collection, nom)
+
+            def espion(self, *a, _f=originaux[nom], **k):
+                compte["n"] += 1
+                return _f(self, *a, **k)
+            setattr(fakes.Collection, nom, espion)
+        try:
+            r = fonction()
+        finally:
+            for nom, f in originaux.items():
+                setattr(fakes.Collection, nom, f)
+        return r, compte["n"]
+
+    def test_nombre_de_lectures_borne(self):
+        """Avant : ~1 000 lectures pour 200 ZDA (3 par ZDA pour la délégation + 2 par ZDA pour l'existence)."""
+        r, n = self.lecture_ops(lambda: self.adm.post("/api/affectation/multi", json={**self.LOT, "zda": list(range(5000, 5200))}))
+        self.assertEqual((r.status_code, r.get_json()["n"]), (200, 200))
+        self.assertLessEqual(n, 15, f"{n} lectures MongoDB")
+        self.assertEqual(self.db.affectation.count_documents({"ZDA": {"$gte": 5000}}), 200)
+
+    def test_zda_inconnue_au_milieu_du_lot(self):
+        zs = list(range(5000, 5100)) + [999999] + list(range(5100, 5110))
+        r = self.adm.post("/api/affectation/multi", json={**self.LOT, "zda": zs})
+        self.assertEqual((r.status_code, r.get_json()["error"]), (400, "ZDA 999999 inconnue"))
+        self.assertEqual(self.db.affectation.count_documents({"ZDA": {"$gte": 5000}}), 0)       # tout ou rien
+
+    def test_delegation_incoherente_dans_le_lot(self):
+        r = self.adm.post("/api/affectation/multi", json={**self.LOT, "Delegation": "Hammamet", "zda": [5000, 5001]})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("appartient à la délégation « Nabeul »", r.get_json()["error"])
+
+    def test_valeur_invalide_et_doublon_gardent_leur_message(self):
+        r = self.adm.post("/api/affectation/multi", json={**self.LOT, "zda": [5000, "abc"]})
+        self.assertEqual((r.status_code, r.get_json()["error"]), (400, "ZDA abc : Champs invalides ou manquants"))
+        r = self.adm.post("/api/affectation/multi", json={**self.LOT, "zda": [5000, 5001, 5000]})
+        self.assertEqual((r.status_code, r.get_json()["error"]), (400, "ZDA 5000 en double"))
+        r = self.adm.post("/api/affectation/multi", json={**self.LOT, "Delegation": "Inconnue", "zda": [5000]})
+        self.assertEqual((r.status_code, r.get_json()["error"]), (400, "ZDA 5000 : Délégation inconnue"))

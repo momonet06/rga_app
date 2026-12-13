@@ -13,7 +13,7 @@ from ..auth import auth, mine
 from ..ctx import db
 from ..exc import ValidationError
 from ..http import body
-from ..validation import DUP_MSG, SHEETS, check_affectation, check_suivi, check_unique_suivi, clean, to_doc, validate_suivi_lines
+from ..validation import DUP_MSG, SHEETS, check_affectation, check_suivi, check_unique_suivi, clean, delegation_exists, preload_zda, to_doc, validate_suivi_lines
 
 MAX_MULTI = 50   # enquêteurs maximum par saisie groupée
 MAX_ZDA = 200    # ZDA maximum par affectation groupée
@@ -153,11 +153,24 @@ def add_affectation_multi():
     zs = d.get("zda")
     if not isinstance(zs, list) or not 1 <= len(zs) <= MAX_ZDA:
         raise ValidationError(f"Sélectionnez entre 1 et {MAX_ZDA} ZDA")
-    docs, vus, memo = [], set(), {}
+    docs, vus, memo, deleg = [], set(), {}, {}
+
+    def deleg_connue(nom):   # la délégation est la même pour toutes les ZDA du lot : une seule requête
+        if nom not in deleg:
+            deleg[nom] = delegation_exists(nom)
+        return deleg[nom]
+
+    candidates = set()
+    for z in zs:             # tolérant : une valeur invalide sera refusée plus bas par clean(), dans l'ordre habituel
+        try:
+            candidates.add(int(z))
+        except (TypeError, ValueError, OverflowError):
+            pass
+    preload_zda(candidates, memo)
     for z in zs:
         try:
             vals = clean("affectation", {"Jour": d.get("Jour"), "Delegation": d.get("Delegation"), "Secteur": d.get("Secteur"),
-                                         "ZDA": z, "Supervisor": d.get("Supervisor")})
+                                         "ZDA": z, "Supervisor": d.get("Supervisor")}, deleg_connue)
         except ValidationError as e:
             raise ValidationError(f"ZDA {z} : {e}")
         if vals[3] in vus:

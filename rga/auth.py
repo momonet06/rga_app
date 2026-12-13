@@ -1,6 +1,8 @@
 """Authentification : sessions, décorateurs, expiration par inactivité."""
 import hashlib
 import hmac
+import secrets
+import threading
 from functools import wraps
 
 from flask import current_app, g, jsonify, request, session
@@ -51,13 +53,49 @@ def fingerprint(pw_hash):
     return hmac.new(key, pw_hash.encode(), hashlib.sha256).hexdigest()[:16]
 
 
+# Sessions révoquées (déconnexion). Le cookie de session est signé côté client : sans cette liste, un cookie copié avant la déconnexion
+# restait utilisable jusqu'à l'expiration par inactivité. En mémoire du processus (une seule instance) : une entrée n'a d'intérêt que
+# `idle_seconds` après la révocation, au-delà la session est expirée de toute façon ; un redémarrage ne rouvre donc qu'une fenêtre très courte.
+_REVOKED = {}
+_REVOKED_LOCK = threading.Lock()
+REVOKED_MAX = 5000
+
+
+def revoke(sid):
+    """Invalide côté serveur la session `sid` (déconnexion volontaire)."""
+    if not sid:
+        return
+    now = clock.now()
+    with _REVOKED_LOCK:
+        if len(_REVOKED) >= REVOKED_MAX:
+            for k in [k for k, until in _REVOKED.items() if until <= now]:
+                del _REVOKED[k]
+            if len(_REVOKED) >= REVOKED_MAX:                    # toujours plein : on sacrifie la plus ancienne
+                del _REVOKED[min(_REVOKED, key=_REVOKED.get)]
+        _REVOKED[sid] = now + cfg.idle_seconds + 60
+
+
+def session_revoked():
+    """True si la session du cookie est inutilisable : révoquée par une déconnexion, ou (administrateur) mot de passe changé.
+
+    L'empreinte `pv` de l'administrateur dérive de APP_PASSWORD : changer ce mot de passe invalide aussitôt toutes les sessions admin
+    (avant, elles survivaient jusqu'à leur expiration). Les sessions d'un superviseur / observateur sont contrôlées dans `_check` (base)."""
+    if not session.get("ok"):
+        return False
+    sid = session.get("sid")
+    if sid and sid in _REVOKED:
+        return True
+    return session.get("role") == "admin" and session.get("pv") != fingerprint(cfg.password)
+
+
 def begin_session(role, name, sup=None, pw_hash=None, must_change=False, uid=None):
-    """`sup` : code du superviseur (None pour les autres rôles). `uid` : code du compte (superviseur ou observateur) dans `users`."""
+    """`sup` : code du superviseur (None pour les autres rôles). `uid` : code du compte (superviseur ou observateur) dans `users`.
+    `pw_hash` : valeur stable liée au mot de passe (hash du superviseur ; mot de passe de l'administrateur), dont l'empreinte invalide la session si elle change."""
     now = clock.now()
     session.clear()
     session.permanent = True
     session.update(ok=True, role=role, name=name, sup=sup, uid=uid or sup, pv=fingerprint(pw_hash) if pw_hash else None,
-                   t0=now, last=now, mc=bool(must_change))
+                   sid=secrets.token_hex(8), t0=now, last=now, mc=bool(must_change))
 
 
 def idle_left():
