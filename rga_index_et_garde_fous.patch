@@ -1,0 +1,244 @@
+From 0ffa7a9862af6aa6e0e6386bb1df1396481147cb Mon Sep 17 00:00:00 2001
+From: Audit <audit@example.invalid>
+Date: Sat, 19 Dec 2026 14:58:11 +0000
+Subject: [PATCH] Index manquants (zda, secteurs, filtres du Journal) et
+ garde-fous permanents sur toutes les routes
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Index : zda.code et sectors.code n'avaient aucun index alors qu'ils sont lus à chaque saisie de suivi, chaque affectation et chaque carte
+  (audit des requêtes réellement émises par la suite de tests). Non uniques : un doublon historique ferait échouer un index unique et
+  bloquerait la création des index suivants. Journal : index sur action et sheet. Test de la liste des index et des seuls index uniques permis.
+- tests/test_acces.py : chaque route doit être classée (publique, tous rôles, superviseur+admin, admin seul) sinon la suite échoue ;
+  anonyme 401 partout, observateur en lecture seule, superviseur refusé sur les routes administrateur ; manuels par rôle ; périmètre du superviseur.
+- Même fichier : entrées hostiles (JSON invalide, profondeur, 70 Ko, injections, valeurs extrêmes) sur toutes les routes d'écriture et paramètres
+  d'URL hostiles sur les routes de lecture : jamais de 500 ni de trace. Échantillon par défaut (~6 s) ; RGA_FUZZ_FULL=1 pour la batterie complète.
+---
+ rga/db.py               |   6 ++
+ tests/test_acces.py     | 141 ++++++++++++++++++++++++++++++++++++++++
+ tests/test_hardening.py |  39 +++++++++++
+ 3 files changed, 186 insertions(+)
+ create mode 100644 tests/test_acces.py
+
+diff --git a/rga/db.py b/rga/db.py
+index c0c0873..d21053b 100644
+--- a/rga/db.py
++++ b/rga/db.py
+@@ -17,6 +17,10 @@ def ensure_indexes(db):
+     db.users.create_index("code", unique=True)
+     db.supervisors.create_index("code", unique=True)
+     db.observers.create_index("code", unique=True)   # comptes en lecture seule (O01, O02…) ; leurs mots de passe sont dans `users`, comme ceux des superviseurs
++    # Référentiel : recherché par code à chaque saisie de suivi, chaque affectation et chaque carte. Index NON uniques : un doublon historique
++    # dans le référentiel ferait échouer un index unique et bloquerait la création de tous les index suivants.
++    db.zda.create_index("code")
++    db.sectors.create_index("code")
+     db.suivi.create_index("ZDA")
+     db.affectation.create_index("ZDA")
+     db.affectation.create_index("Supervisor")
+@@ -29,6 +33,8 @@ def ensure_indexes(db):
+     # Piste d'audit des saisies (ajout seul) : consultation par ligne et par auteur, du plus récent au plus ancien
+     db.audit.create_index([("ref", ASCENDING), ("_id", DESCENDING)], name="idx_audit_ref")
+     db.audit.create_index([("actor", ASCENDING), ("_id", DESCENDING)], name="idx_audit_actor")
++    db.audit.create_index([("action", ASCENDING), ("_id", DESCENDING)], name="idx_audit_action")   # filtres du Journal : une entrée rare (suppression)
++    db.audit.create_index([("sheet", ASCENDING), ("_id", DESCENDING)], name="idx_audit_sheet")     # ne doit pas obliger à parcourir tout l'historique
+     # Filet de sécurité contre les doublons (saisies simultanées) : une seule ligne par date + ZDA + enquêteur.
+     # Séparé des autres index : s'il existe déjà des doublons en base, il ne peut pas être créé ; la vérification
+     # applicative (validation.check_unique_suivi) continue alors de s'appliquer et un avertissement est journalisé.
+diff --git a/tests/test_acces.py b/tests/test_acces.py
+new file mode 100644
+index 0000000..3c4083b
+--- /dev/null
++++ b/tests/test_acces.py
+@@ -0,0 +1,141 @@
++"""Garde-fous sur TOUTES les routes : droits par rôle et robustesse face à des entrées hostiles.
++
++Chaque route doit être classée ci-dessous. Une route ajoutée plus tard et non classée fait échouer ce fichier : on ne peut pas oublier de la protéger.
++"""
++import json
++import os
++import re
++
++from tests.test_app import JSON, Base
++
++# (méthode, règle Flask)
++PUBLIC = {("GET", "/"), ("GET", "/index.html"), ("GET", "/favicon.ico"), ("GET", "/healthz"), ("GET", "/robots.txt"), ("GET", "/sitemap.xml"),
++          ("GET", "/api/session"), ("POST", "/api/login"), ("POST", "/api/logout")}
++TOUS_ROLES_CONNECTES = {("GET", "/api/carto"), ("GET", "/api/changes"), ("GET", "/api/data"), ("POST", "/api/ping"),
++                        ("POST", "/api/profile/password"), ("GET", "/api/manual/<role>")}
++SUPERVISEUR_ET_ADMIN = {("POST", "/api/<name>"), ("PUT", "/api/<name>/<rid>"), ("DELETE", "/api/<name>/<rid>"), ("POST", "/api/suivi/multi"),
++                        ("GET", "/api/notes"), ("PUT", "/api/notes"), ("DELETE", "/api/notes"), ("GET", "/api/notes/history"), ("GET", "/api/notes/pdf")}
++ADMIN_SEUL = {("POST", "/api/affectation/multi"), ("GET", "/api/audit"), ("POST", "/api/drivers"), ("PUT", "/api/drivers/<code>"),
++              ("DELETE", "/api/drivers/<code>"), ("GET", "/api/export"), ("GET", "/api/observers"), ("POST", "/api/observers"),
++              ("DELETE", "/api/observers/<code>"), ("GET", "/api/presence"), ("GET", "/api/report/pdf"), ("GET", "/api/users"),
++              ("DELETE", "/api/users/<code>"), ("POST", "/api/users/<code>/password")}
++
++
++def url(regle, valeurs):
++    """Remplace <convertisseur:nom> / <nom> par la valeur du NOM du paramètre."""
++    return re.sub(r"<(?:[^:>]+:)?([^>]+)>", lambda m: valeurs.get(m.group(1), "x"), regle)
++
++
++class Acces(Base):
++    def setUp(self):
++        super().setUp()
++        self.adm = self.app.test_client()
++        self.login(self.adm)
++        self.sup = self.app.test_client()
++        self.login(self.sup, "S01", "passe-ali-123")
++        o = self.adm.post("/api/observers", json={"nom": "Obs"}).get_json()
++        self.obs = self.app.test_client()
++        self.obs.post("/api/login", json={"login": o["code"], "password": o["password"]})
++        self.obs.post("/api/profile/password", json={"current": o["password"], "new": "nouveau-mdp-123"})
++        self.anon = self.app.test_client()
++        self.val = {"name": "suivi", "rid": "000000000000000000000009", "oid": "000000000000000000000009", "code": "S09", "role": "admin"}
++
++    def routes(self):
++        for rule in sorted(self.app.url_map.iter_rules(), key=lambda r: r.rule):
++            if rule.endpoint == "static":
++                continue
++            for m in sorted(rule.methods & {"GET", "POST", "PUT", "DELETE"}):
++                yield m, rule.rule
++
++    def appel(self, client, m, regle):
++        return client.open(url(regle, self.val), method=m, json={} if m != "GET" else None, headers=JSON)
++
++    def test_toute_route_est_classee(self):
++        connues = PUBLIC | TOUS_ROLES_CONNECTES | SUPERVISEUR_ET_ADMIN | ADMIN_SEUL
++        inconnues = [r for r in self.routes() if r not in connues]
++        self.assertEqual(inconnues, [], "Route non classée : décidez qui peut l'appeler et ajoutez-la à la bonne liste de tests/test_acces.py")
++        disparues = [r for r in connues if r not in set(self.routes())]
++        self.assertEqual(disparues, [], "Route classée mais absente : retirez-la de la liste")
++
++    def test_anonyme_refuse_partout_sauf_routes_publiques(self):
++        for m, regle in self.routes():
++            if (m, regle) in PUBLIC:
++                continue
++            self.assertEqual(self.appel(self.anon, m, regle).status_code, 401, f"{m} {regle} accessible sans connexion")
++
++    def test_observateur_lecture_seule(self):
++        autorises = TOUS_ROLES_CONNECTES | PUBLIC
++        for m, regle in self.routes():
++            if (m, regle) in autorises:
++                continue
++            self.assertEqual(self.appel(self.obs, m, regle).status_code, 403, f"{m} {regle} permis à un observateur")
++
++    def test_superviseur_refuse_sur_les_routes_administrateur(self):
++        for m, regle in ADMIN_SEUL:
++            self.assertEqual(self.appel(self.sup, m, regle).status_code, 403, f"{m} {regle} permis à un superviseur")
++
++    def test_manuels_par_role(self):
++        self.assertEqual(self.sup.get("/api/manual/admin").status_code, 403)
++        self.assertEqual(self.sup.get("/api/manual/superviseur").status_code, 200)
++        self.assertEqual(self.obs.get("/api/manual/admin").status_code, 403)
++        self.assertEqual(self.adm.get("/api/manual/admin").status_code, 200)
++        self.assertEqual(self.adm.get("/api/manual/inconnu").status_code, 404)
++
++    def test_superviseur_ne_sort_pas_de_son_perimetre(self):
++        """Écritures de suivi sur la ZDA d'un autre superviseur (102 = Sami) ou sur une affectation : refusées."""
++        ligne = {"date_jour": "2026-11-05", "Delegation": "Nabeul", "ZDA": 102, "Interviewer": "Enq2", "nbre_Entretien": 3}
++        self.assertEqual(self.sup.post("/api/suivi", json=ligne).status_code, 400)
++        self.assertEqual(self.sup.post("/api/affectation", json={"Jour": "2026-11-05", "Delegation": "Nabeul", "Secteur": "S1", "ZDA": 101, "Supervisor": "Ali"}).status_code, 403)
++
++
++# Par défaut un échantillon représentatif (~6 s) ; RGA_FUZZ_FULL=1 lance la batterie complète (~30 s, plus de 80 000 requêtes).
++COMPLET = os.environ.get("RGA_FUZZ_FULL") == "1"
++CHAMPS = ["date_jour", "Jour", "Delegation", "Secteur", "ZDA", "Supervisor", "Interviewer", "nbre_Entretien", "lignes", "zda", "nom", "login",
++          "password", "current", "new", "totp", "mois", "role", "cle", "texte", "categorie", "email", "gsm", "limit", "before"]
++VALEURS = [None, True, 0, -1, 1.5, 10 ** 30, "", "x" * 3000, "'; DROP--", '{"$ne":1}', "<script>alert(1)</script>", "=1+1", "\x00", "é\u202e\U0001F600",
++           [], [1, 2], {}, {"$gt": ""}, {"a": {"b": [1, {"c": None}]}}, "2026-13-45", "9999-12-31", "0001-01-01", "../../etc/passwd"]
++
++
++class Robustesse(Acces):
++    """Entrées hostiles sur toutes les routes d'écriture, en administrateur et en superviseur : jamais d'erreur 500 ni de trace dans la réponse."""
++
++    def charges(self):
++        yield b"{pas du json"
++        yield b""
++        yield b"[1,2,3]"
++        yield b"null"
++        yield ("[" * 3000 + "]" * 3000).encode()
++        yield json.dumps({"a": "A" * 70000}).encode()
++        for champ in (CHAMPS if COMPLET else ("ZDA", "date_jour", "Interviewer", "nbre_Entretien", "nom", "lignes", "zda", "password")):
++            for v in VALEURS:
++                yield json.dumps({champ: v}).encode()
++        for v in VALEURS:
++            yield json.dumps({c: v for c in CHAMPS}).encode()
++
++    def verifie(self, client, m, regle, qui):
++        u = url(regle, dict(self.val, code="S02"))
++        for corps in self.charges():
++            r = client.open(u, method=m, data=corps, headers=JSON)
++            txt = r.get_data(as_text=True)[:2000]
++            self.assertLess(r.status_code, 500, f"{qui} {m} {regle} <- {corps[:60]!r} : HTTP {r.status_code}")
++            self.assertNotIn("Traceback", txt, f"{qui} {m} {regle} : trace dans la réponse")
++
++    def test_routes_d_ecriture(self):
++        ecritures = [(m, r) for m, r in self.routes() if m in ("POST", "PUT", "DELETE") and r not in PUBLIC]
++        self.assertGreaterEqual(len(ecritures), 15)
++        for m, regle in ecritures:
++            for client, qui in ((self.adm, "admin"), (self.sup, "superviseur")):
++                self.verifie(client, m, regle, qui)
++
++    def test_routes_de_lecture_avec_parametres_hostiles(self):
++        for m, regle in self.routes():
++            if m != "GET" or (m, regle) in PUBLIC:
++                continue
++            for client, qui in ((self.adm, "admin"), (self.sup, "superviseur"), (self.obs, "observateur")):
++                champs = ("du", "au", "mois", "role", "cle", "sheet", "action", "actor", "ref", "limit", "before") if COMPLET else ("du", "mois", "sheet", "limit", "before")
++                valeurs = ("", "abc", "-1", "99999999999999999999", "1e999", "2026-13-45", "9999-12-31", "'; DROP", '{"$ne":1}', "[$ne]", "\x00", "é\U0001F600", "x" * 3000, "%zz")
++                for champ in champs:
++                    for v in (valeurs if COMPLET else valeurs[::2]):
++                        r = client.get(url(regle, self.val) + f"?{champ}={v}")
++                        self.assertLess(r.status_code, 500, f"{qui} GET {regle}?{champ}={v[:30]!r} : HTTP {r.status_code}")
++                        self.assertNotIn(b"Traceback", r.get_data()[:2000])
+diff --git a/tests/test_hardening.py b/tests/test_hardening.py
+index 131bc40..38e5d96 100644
+--- a/tests/test_hardening.py
++++ b/tests/test_hardening.py
+@@ -369,3 +369,42 @@ class AffectationEnLot(Contexte):
+         self.assertEqual((r.status_code, r.get_json()["error"]), (400, "ZDA 5000 en double"))
+         r = self.adm.post("/api/affectation/multi", json={**self.LOT, "Delegation": "Inconnue", "zda": [5000]})
+         self.assertEqual((r.status_code, r.get_json()["error"]), (400, "ZDA 5000 : Délégation inconnue"))
++
++
++class IndexDeclares(unittest.TestCase):
++    """Index créés par ensure_indexes : chaque clé de recherche fréquente doit en avoir un (audit des requêtes réelles de la suite de tests)."""
++
++    @staticmethod
++    def declares():
++        import collections
++        from rga import db as rdb
++        idx = collections.defaultdict(list)
++
++        class Coll:
++            def __init__(self, nom): self.nom = nom
++
++            def create_index(self, keys, **k):
++                ks = [keys] if isinstance(keys, str) else [x[0] if isinstance(x, tuple) else x for x in keys]
++                idx[self.nom].append((tuple(ks), k))
++
++        class Base_:
++            def __getattr__(self, nom): return Coll(nom)
++
++        rdb.ensure_indexes(Base_())
++        return idx
++
++    def test_referentiel_indexe_par_code_et_sans_unicite(self):
++        idx = self.declares()
++        for coll in ("zda", "sectors"):
++            self.assertIn((("code",), {}), idx[coll], f"{coll}.code doit être indexé, sans contrainte d'unicité (doublons historiques possibles)")
++
++    def test_filtres_du_journal_indexes(self):
++        noms = {k.get("name") for _, k in self.declares()["audit"]}
++        self.assertTrue({"idx_audit_ref", "idx_audit_actor", "idx_audit_action", "idx_audit_sheet"} <= noms)
++
++    def test_aucun_index_unique_nouveau_sur_des_donnees_existantes(self):
++        """Seuls ces index uniques sont autorisés : un index unique échoue s'il existe déjà des doublons et bloquerait la suite."""
++        uniques = {(c, ks) for c, lst in self.declares().items() for ks, k in lst if k.get("unique")}
++        autorises = {("users", ("code",)), ("supervisors", ("code",)), ("observers", ("code",)), ("drivers", ("code",)),
++                     ("notes", ("mois", "role", "cle")), ("suivi", ("date_jour", "ZDA", "Interviewer"))}
++        self.assertEqual(uniques - autorises, set())
+-- 
+2.43.0
+
