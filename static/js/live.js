@@ -12,14 +12,13 @@ const Live=(()=>{
  /* Appelé après chaque chargement complet des données (le serveur y joint la révision correspondante). */
  const seen=r=>{rev=r??null};
 
- /* Recharge les données sans perdre l'état de l'écran. */
- async function refresh(){
+ /* Applique `change()` (qui modifie D) puis redessine l'écran en conservant la délégation choisie, la recherche, le focus et le défilement. */
+ function keep(change){
   const fd=$("#fd").value,sy=scrollY,grid=V=="suivi"||V=="affectation",
    q=grid?$("#q-"+V):null,qs=q?{v:q.value,focus:document.activeElement===q,a:q.selectionStart,b:q.selectionEnd}:null,
    tw=grid?document.querySelector("#v-"+V+" .tw"):null,ts=tw?tw.scrollTop:0,
    anim=window.Chart?Chart.defaults.animation:undefined;
-  const d=await api("/api/data");
-  D=d;rev=d.rev??null;maps();
+  change();
   if([...$("#fd").options].some(o=>o.value===fd))$("#fd").value=fd;   // maps() reconstruit la liste des délégations
   if(V=="comptes"||V=="profil"||V=="journal")return;                               // ces vues ne dépendent pas des données et contiennent des champs de saisie
   if(window.Chart)Chart.defaults.animation=false;                     // pas de graphiques qui se redessinent en s'animant à chaque mise à jour
@@ -32,18 +31,27 @@ const Live=(()=>{
   restore();                                                          // tout de suite (pas de scintillement), puis après le rendu asynchrone du tableau de bord
   setTimeout(()=>{if(window.Chart)Chart.defaults.animation=anim;restore()},0)}
 
+ /* Recharge les données sans perdre l'état de l'écran. */
+ async function refresh(){
+  const g=Opt.gen,d=await api("/api/data");
+  if(!D||Opt.pending||Opt.gen!==g)return;   // session terminée, ou une écriture est partie pendant la requête : ces données sont déjà périmées (la fin de l'écriture relance une synchronisation)
+  keep(()=>{D=d;rev=d.rev??null;maps()})}
+
+ /* Redessine D tel quel (changement optimiste appliqué ou annulé), sans aller chercher le serveur. */
+ const redraw=()=>{if(D)keep(()=>{})};
+
  async function tick(){
   if(busy||document.hidden||!D)return;
   busy=true;
   try{
    const j=await api("/api/changes"+(ROLE=="admin"&&V=="dash"?"?presence=1":""));   // la présence n'est calculée que si la card est visible
    if(j.presence&&V=="dash")renderPresence(j.presence);
-   if(rev!==null&&j.rev!==rev)await refresh()}
+   if(rev!==null&&j.rev!==rev&&!Opt.pending)await refresh()}
   catch(e){/* 401 : api() ferme déjà la session ; réseau coupé ou autre erreur : on réessaie au prochain tour */}
   finally{busy=false}}
 
  const vis=()=>{if(!document.hidden)tick()};
  function start(){stop();timer=setInterval(tick,EVERY);document.addEventListener("visibilitychange",vis);addEventListener("online",vis)}
  function stop(){clearInterval(timer);timer=null;rev=null;busy=false;document.removeEventListener("visibilitychange",vis);removeEventListener("online",vis)}
- return{start,stop,seen};
+ return{start,stop,seen,refresh,redraw};
 })();

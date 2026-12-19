@@ -72,6 +72,22 @@ Par défaut (sans `DEV=1`), l'application se comporte comme en production : elle
 - Health check : `/healthz`
 - `runtime.txt` n'est pas lu par Render : la version de Python est fixée par la variable `PYTHON_VERSION` (voir `render.yaml`, ou le tableau de bord pour un service créé à la main).
 
+## Caches en mémoire
+
+Tout est gardé **dans le processus** (un seul worker sur Render, voir plus haut) : pas de Redis, pas de service supplémentaire. Chaque cache a une durée de vie maximale et, quand c'est possible, une invalidation à l'écriture.
+
+| Cache | Contenu | Durée | Vidé quand |
+|---|---|---|---|
+| Révision (`rev.py`) | numéro de révision des données | 3 s | chaque écriture du processus (`rev.bump()`) |
+| `/api/data` (`PayloadCache`) | réponse JSON, **une entrée par périmètre** (administrateur, observateur, un superviseur donné) | 60 s | chaque écriture : la clé contient la révision |
+| `/api/carto` | géométries, par jeu de ZDA visibles | 600 s | une affectation modifiée change le jeu de ZDA, donc la clé ; sinon expiration |
+| **Référentiel** (`data_routes.read_ref`) | superviseurs, enquêteurs, secteurs, délégations, ZDA : copie **complète**, la même pour tous | 300 s | expiration ou redémarrage |
+
+- **Référentiel** : aucune route de l'application n'écrit ces cinq collections (seuls `scripts/migrate_to_mongo.py` ou une modification à la main dans MongoDB le font), il n'y a donc pas d'écriture à laquelle brancher une invalidation. Une modification manuelle apparaît au plus tard après 300 s (+ 60 s de cache de `/api/data`) ; pour la voir aussitôt, redémarrer le service. Auparavant, chaque écriture faisait relire ces cinq collections pour chaque périmètre connecté.
+- Le référentiel en cache n'est **jamais** envoyé tel quel : `build_data` le filtre ensuite selon le rôle (l'observateur ne reçoit pas les e-mails / GSM des superviseurs, un superviseur seulement son périmètre). `read_ref()` renvoie une copie du dictionnaire ; ne jamais modifier ses listes sur place. Tests : `tests/test_refcache.py`.
+- **Jamais en cache** : comptes et mots de passe (`users`, relus à chaque requête pour qu'un mot de passe réinitialisé ou un compte supprimé coupe la session aussitôt), sessions, saisies (`suivi`) et affectations brutes, notes, journal d'audit.
+- Plusieurs workers ou instances : chaque processus a ses propres caches ; les bornes de durée ci-dessus restent vraies, et la révision (stockée dans MongoDB) se propage en 3 s. C'est le moment où un cache partagé (Redis) deviendrait utile.
+
 ## Double authentification de l'administrateur (TOTP)
 
 Le compte administrateur voit et exporte toutes les données : en plus du mot de passe, il peut exiger un code à 6 chiffres
@@ -103,6 +119,18 @@ le verrou de compte ne le concerne plus. Un attaquant n'a pas ce cookie, pour lu
 Dans tous les tableaux, un clic (ou Entrée / Espace au clavier) sur un en-tête trie : croissant, puis décroissant, puis ordre d'origine. Le tri comprend les nombres (`1 250`), les pourcentages, les dates `jj/mm/aaaa` et le texte (sans tenir compte de la casse ni des accents) ; les cellules vides restent en dernier.
 Dans « Suivi journalier » et « Affectations », il s'applique à **toutes** les lignes, pas seulement aux 200 affichées, et se combine avec la recherche. Il est conservé quand l'écran se rafraîchit.
 Tests : `npm install --no-save jsdom` (une fois, à la racine) ; la suite habituelle exécute alors les tests du front avec Node (ignorés si Node ou jsdom sont absents).
+
+## Mises à jour optimistes (Suivi journalier et Affectations)
+
+Ajouter, modifier ou supprimer une ligne se voit **tout de suite** à l'écran ; la requête part ensuite au serveur (`static/js/optimistic.js`, appelé par `tables.js`).
+
+- **Ajout / modification** : le formulaire se ferme, la ligne apparaît (ou change), **grisée** et sans boutons tant que le serveur n'a pas répondu. Les tableaux de bord, la liste des enquêteurs encore libres, etc. en tiennent compte aussitôt.
+- **Refus ou panne** (doublon, règle de gestion, réseau coupé, erreur 500…) : le changement est retiré, le **formulaire se rouvre avec ce qui avait été saisi** (y compris les lignes d'une saisie groupée et les ZDA cochées) et le message du serveur. Une **suppression** refusée remet la ligne à sa place et affiche le message.
+- **Le serveur reste l'autorité** : il valide tout comme avant (rien n'est contourné côté client). Après chaque écriture, réussie ou non, l'écran relit `/api/data` : identifiants définitifs, ou état réel si la réponse s'est perdue. Les contrôles purement locaux (aucune ZDA cochée…) laissent le formulaire ouvert, sans rien envoyer.
+- **Temps réel** : tant qu'une écriture est en vol, le sondage (`live.js`) ne remplace pas l'écran (sinon la ligne « reculerait » le temps que le serveur enregistre), et une lecture partie avant l'écriture est ignorée. La dernière écriture terminée relance une seule synchronisation. Annuler un changement ne défait que **ce** changement : un autre, arrivé entre-temps, est conservé.
+- **Session expirée** pendant l'enregistrement : retour à l'écran de connexion, rien n'est rouvert.
+- **Pas optimiste, volontairement** : comptes et mots de passe (le serveur génère le mot de passe), notes mensuelles et chauffeurs (le total et la catégorie sont calculés par le serveur), connexion. Rien n'y change : ils attendent la réponse.
+- Tests : `tests/js/optimistic.test.js` (vraie page, faux serveur dont on retient les réponses ; nécessite `npm install --no-save jsdom`).
 
 ## Piste d'audit des saisies
 

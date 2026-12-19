@@ -67,3 +67,20 @@ class TriDesColonnes(unittest.TestCase):
         self.assertIn('/static/js/sort.js?v={{V}}', html)
         self.assertLess(html.index("core.js"), html.index("sort.js"))
         self.assertLess(html.index("sort.js"), html.index("tables.js"))
+
+    def test_mises_a_jour_optimistes_de_l_interface(self):
+        node = _node_et_jsdom()
+        if not node:
+            self.skipTest("Node.js + jsdom non disponibles")
+        r = subprocess.run([node, os.path.join("tests", "js", "optimistic.test.js")], cwd=RACINE, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0 échec", r.stdout)
+
+    def test_page_charge_optimistic_js_avant_live_js(self):
+        html = open(os.path.join(RACINE, "rga", "templates", "index.html"), encoding="utf-8").read()
+        self.assertIn('/static/js/optimistic.js?v={{V}}', html)
+        self.assertLess(html.index("core.js"), html.index("optimistic.js"))
+        self.assertLess(html.index("optimistic.js"), html.index("live.js"))   # live.js appelle Opt (écritures en cours)
+        css = open(os.path.join(RACINE, "static", "css", "app.css"), encoding="utf-8").read()
+        self.assertIn(".tw tr.pend td", css)   # style des lignes en cours d'enregistrement
+

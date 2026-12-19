@@ -35,13 +35,38 @@ def coll(name, keys, query=None):
     return [{k: d.get(k) for k in keys} for d in db[name].find(query or {}).sort("_id", ASCENDING)]
 
 
-def read_ref():
+REF_TTL = 300   # secondes : une modification du référentiel faite à la main dans MongoDB apparaît au plus tard après ce délai (ou au redémarrage)
+
+
+def load_ref():
+    """Lecture directe de MongoDB : cinq collections complètes."""
     return dict(
         supervisors=coll("supervisors", ["code", "nom", "email", "gsm"]),
         interviewers=coll("interviewers", ["code_s", "code", "nom"]),
         sectors=coll("sectors", ["deleg", "code", "nom"]),
         delegations=coll("delegations", ["code", "nom"]),
         zda=coll("zda", ["sect", "code", "expl"]))
+
+
+def read_ref():
+    """Référentiel (superviseurs, enquêteurs, secteurs, délégations, ZDA), gardé en mémoire `REF_TTL` secondes.
+
+    Ces cinq collections ne sont écrites par aucune route de l'application (seulement par `scripts/migrate_to_mongo.py` ou à la main
+    dans MongoDB) et pourtant, avant ce cache, `/api/data` les relisait en entier pour CHAQUE périmètre (administrateur, observateur,
+    chaque superviseur) après CHAQUE écriture. Il n'y a donc aucune invalidation à brancher sur une écriture : l'expiration (TTL)
+    est le seul mécanisme, comme pour `/api/carto`.
+
+    Ce qui est gardé est le référentiel COMPLET, identique pour tout le monde (aucune donnée propre à un utilisateur : ni compte,
+    ni affectation, ni saisie). Il ne sort jamais tel quel : chaque appelant filtre ensuite selon le rôle (voir `build_data`).
+    On renvoie une copie du dictionnaire de premier niveau et les appelants REMPLACENT les listes sans jamais les modifier sur place :
+    ce qu'un appelant fait de son résultat ne peut donc pas changer ce que verra le suivant.
+    """
+    cache = current_app.extensions["rga.ref_cache"]
+    snap = cache.get("ref")
+    if snap is None:
+        snap = load_ref()
+        cache.put("ref", snap)
+    return dict(snap)
 
 
 def to_oid(rid):

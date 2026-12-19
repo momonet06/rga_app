@@ -107,6 +107,7 @@ th{font-size:12px;font-weight:600;color:var(--mu);text-transform:uppercase;lette
 .tw{overflow:auto;max-height:520px;border-radius:8px}
 .tw th{position:sticky;top:0;background:var(--card);z-index:1;box-shadow:0 1px 0 var(--bd)}
 .tw tr:hover td{background:var(--hover)}
+.tw tr.pend td{opacity:.55}   /* ligne en cours d'enregistrement (optimistic.js) */
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 .bar{background:var(--bd);border-radius:6px;height:8px;min-width:80px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--ac);border-radius:6px;transition:width .4s}

@@ -4,7 +4,7 @@ const vc=new VirtualConsole();vc.on("jsdomError",e=>console.log("jsdomError:",e.
 const dom=new JSDOM(`<body><div id="v-suivi"></div><div id="v-account"><div class="tw"><table><tr><th>Code<th>Nom<th class=n>Entretiens<th>Dernier accès<th></tr><tr><td>S01<td>Ali<td>1 200<td>05/11/2026 09:30<td><button>x</button><tr><td>S02<td>Émir<td>85,5 %<td>05/11/2026 08:15<td><tr><td>S10<td>Zied<td>—<td>—<td></table></div></div></body>`,{runScripts:"dangerously",pretendToBeVisual:true,virtualConsole:vc});
 const w=dom.window;const load=src=>{const e=w.document.createElement("script");e.textContent=src;w.document.body.appendChild(e)};
 
-for(const f of ["core.js","sort.js","tables.js"])load(fs.readFileSync(R+f,"utf8"));
+for(const f of ["core.js","sort.js","optimistic.js","tables.js"])load(fs.readFileSync(R+f,"utf8"));
 let ok=0,bad=0;const t=(n,c)=>{c?ok++:(bad++,console.log("ÉCHEC",n))};
 const tick=()=>new Promise(r=>setTimeout(r,20));
 (async()=>{
