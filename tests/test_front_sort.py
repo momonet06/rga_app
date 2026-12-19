@@ -33,6 +33,20 @@ class TriDesColonnes(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("0 échec", r.stdout)
 
+    def test_bouton_afficher_masquer_le_mot_de_passe(self):
+        node = _node_et_jsdom()
+        if not node:
+            self.skipTest("Node.js + jsdom non disponibles")
+        r = subprocess.run([node, os.path.join("tests", "js", "pwtoggle.test.js")], cwd=RACINE, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("0 échec", r.stdout)
+
+    def test_gabarit_du_champ_mot_de_passe(self):
+        html = open(os.path.join(RACINE, "rga", "templates", "index.html"), encoding="utf-8").read()
+        self.assertRegex(html, r'<button type="button" id="pwv" class="pwv" aria-label="Afficher le mot de passe" aria-pressed="false" aria-controls="pw">')
+        css = open(os.path.join(RACINE, "static", "css", "app.css"), encoding="utf-8").read()
+        self.assertIn(".pwv[aria-pressed=true] .off{display:block}", css)
+
     def test_vue_journal_des_saisies(self):
         node = _node_et_jsdom()
         if not node:

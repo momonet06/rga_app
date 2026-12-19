@@ -41,7 +41,9 @@ async function pdfGet(url,name){
  const u=URL.createObjectURL(await r.blob()),a=document.createElement("a");
  a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);return true}
 
-function show(ok){$("#login").hidden=ok;$("#app").hidden=!ok;FX.screen(ok?$("#app"):$("#login"),!ok)}
+/* Champ mot de passe de la connexion : affiché en clair (on=true) ou masqué. Toujours remasqué à l'envoi et au retour sur l'écran de connexion. */
+function pwVisible(on){const p=$("#pw"),b=$("#pwv");if(!p||!b)return;p.type=on?"text":"password";b.setAttribute("aria-pressed",String(on));b.setAttribute("aria-label",on?"Masquer le mot de passe":"Afficher le mot de passe")}
+function show(ok){if(!ok)pwVisible(false);$("#login").hidden=ok;$("#app").hidden=!ok;FX.screen(ok?$("#app"):$("#login"),!ok)}
 
 /* Ferme la session côté navigateur : efface toutes les données affichées puis revient à l'écran de connexion. */
 function endSession(reason,silent){

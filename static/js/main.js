@@ -1,8 +1,10 @@
 "use strict";
 /* Point d'entrée : connexion, navigation, filtres, actions déléguées, démarrage. */
 
+$("#pwv").onclick=()=>{pwVisible($("#pw").type=="password");$("#pw").focus()};
+
 $("#lf").onsubmit=async e=>{
- e.preventDefault();const b=$("#lb");b.disabled=true;b.setAttribute("aria-busy","true");$("#lerr").textContent="";
+ e.preventDefault();pwVisible(false);const b=$("#lb");b.disabled=true;b.setAttribute("aria-busy","true");$("#lerr").textContent="";
  try{const s=await api("/api/login",{method:"POST",body:JSON.stringify({login:$("#lg").value,password:$("#pw").value,totp:$("#tp").value})});$("#pw").value="";$("#tp").value="";$("#tl").style.display="none";enter(s)}
  catch(x){if(x.data&&x.data.totp_required){$("#tl").style.display="";$("#tp").focus()}   // administrateur avec double authentification : le serveur réclame le code
   $("#lerr").textContent=x.message;FX.pop($("#lerr"));FX.shake($(".login-card"))}
