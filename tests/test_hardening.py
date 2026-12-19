@@ -369,3 +369,42 @@ class AffectationEnLot(Contexte):
         self.assertEqual((r.status_code, r.get_json()["error"]), (400, "ZDA 5000 en double"))
         r = self.adm.post("/api/affectation/multi", json={**self.LOT, "Delegation": "Inconnue", "zda": [5000]})
         self.assertEqual((r.status_code, r.get_json()["error"]), (400, "ZDA 5000 : Délégation inconnue"))
+
+
+class IndexDeclares(unittest.TestCase):
+    """Index créés par ensure_indexes : chaque clé de recherche fréquente doit en avoir un (audit des requêtes réelles de la suite de tests)."""
+
+    @staticmethod
+    def declares():
+        import collections
+        from rga import db as rdb
+        idx = collections.defaultdict(list)
+
+        class Coll:
+            def __init__(self, nom): self.nom = nom
+
+            def create_index(self, keys, **k):
+                ks = [keys] if isinstance(keys, str) else [x[0] if isinstance(x, tuple) else x for x in keys]
+                idx[self.nom].append((tuple(ks), k))
+
+        class Base_:
+            def __getattr__(self, nom): return Coll(nom)
+
+        rdb.ensure_indexes(Base_())
+        return idx
+
+    def test_referentiel_indexe_par_code_et_sans_unicite(self):
+        idx = self.declares()
+        for coll in ("zda", "sectors"):
+            self.assertIn((("code",), {}), idx[coll], f"{coll}.code doit être indexé, sans contrainte d'unicité (doublons historiques possibles)")
+
+    def test_filtres_du_journal_indexes(self):
+        noms = {k.get("name") for _, k in self.declares()["audit"]}
+        self.assertTrue({"idx_audit_ref", "idx_audit_actor", "idx_audit_action", "idx_audit_sheet"} <= noms)
+
+    def test_aucun_index_unique_nouveau_sur_des_donnees_existantes(self):
+        """Seuls ces index uniques sont autorisés : un index unique échoue s'il existe déjà des doublons et bloquerait la suite."""
+        uniques = {(c, ks) for c, lst in self.declares().items() for ks, k in lst if k.get("unique")}
+        autorises = {("users", ("code",)), ("supervisors", ("code",)), ("observers", ("code",)), ("drivers", ("code",)),
+                     ("notes", ("mois", "role", "cle")), ("suivi", ("date_jour", "ZDA", "Interviewer"))}
+        self.assertEqual(uniques - autorises, set())
